@@ -1,137 +1,68 @@
-===== ./pages/QuestionnairePage.tsx =====
-import { useEffect, useState } from "react";
-import {
-  startSession,
-  getCurrentQuestion,
-  sendVoiceResponse,
-} from "../api/questionnaireApi";
-import QuestionPlayer from "../components/QuestionPlayer";
-import VoiceRecorder from "../components/VoiceRecorder";
-
-export default function QuestionnairePage() {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [question, setQuestion] = useState<any>(null);
-  const [completed, setCompleted] = useState(false);
-  const [transcript, setTranscript] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    async function init() {
-      const id = await startSession();
-      setSessionId(id);
-
-      const q = await getCurrentQuestion(id);
-      setQuestion(q);
-    }
-    init();
-  }, []);
-
-  async function handleRecorded(audio: Blob) {
-    if (!sessionId) return;
-    setLoading(true);
-
-    const result = await sendVoiceResponse(sessionId, audio);
-
-    setTranscript(result.transcript || null);
-
-    if (result.completed) {
-      setCompleted(true);
-    } else {
-      const q = await getCurrentQuestion(sessionId);
-      setQuestion(q);
-    }
-
-    setLoading(false);
+===== ./config/environment.ts =====
+const getApiBaseUrl = (): string => {
+  if (import.meta.env.VITE_API_BASE_URL) {
+    return import.meta.env.VITE_API_BASE_URL;
   }
+  
+  if (import.meta.env.PROD) {
+    return '/api';
+  }
+  
+  return 'http://localhost:8080/api';
+};
 
-  if (!sessionId) return <p>Starting session…</p>;
-  if (completed) return <h2>✅ Questionnaire Completed</h2>;
-
-  return (
-    <div>
-      <h2>Health Questionnaire</h2>
-
-      {question?.question && (
-        <>
-            <QuestionPlayer sessionId={sessionId} questionId={question.question.id} />
-            <p>{question.question.text}</p>
-        </>
-        )}
-
-      <VoiceRecorder onRecorded={handleRecorded} />
-
-      {loading && <p>Processing your answer…</p>}
-
-      {transcript && (
-        <p>
-          <strong>You said:</strong> {transcript}
-        </p>
-      )}
-    </div>
-  );
-}
-
-===== ./api/questionnaireApi.ts =====
-import axios from "axios";
-
-const api = axios.create({
-  baseURL: "http://localhost:8080/api/questionnaire",
-});
-
+export const environment = {
+  apiBaseUrl: getApiBaseUrl(),
+  isProduction: import.meta.env.PROD,
+  isDevelopment: import.meta.env.DEV,
+};
+===== ./types/questionnaire.ts =====
 export interface Question {
   id: number;
   text: string;
-  categories: string[];
+  validCategories: string[];
 }
 
-export async function startSession() {
-  const res = await api.post("/start");
-  return res.data.sessionId as string;
+export interface SessionStartResponse {
+  sessionId: string;
+  message: string;
+  expiresInSeconds: number;
 }
 
-export async function getCurrentQuestion(sessionId: string) {
-  const res = await api.get(`/question/${sessionId}`);
-  return res.data;
+export interface QuestionResponse {
+  question: Question | null;
+  message: string;
+  completed: boolean;
+  totalQuestions: number;
+  currentQuestionNumber: number;
 }
 
-export async function getQuestionAudio(sessionId: string): Promise<Blob> {
-  const res = await api.get(`/question/${sessionId}/audio`, {
-    responseType: "blob",
-  });
-  return res.data;
+export interface ResponseSubmissionResult {
+  status: string;
+  message: string;
+  transcript: string | null;
+  nextQuestion: Question | null;
+  completed: boolean;
+  retriesRemaining: number;
+  confidence: number;
 }
 
-export async function sendVoiceResponse(
-  sessionId: string,
-  audioBlob: Blob
-) {
-  const formData = new FormData();
-  formData.append("audio", audioBlob, "response.wav");
-
-  const res = await api.post(`/response/${sessionId}`, formData, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
-
-  return res.data;
+export interface ErrorResponse {
+  error: string;
+  message: string;
+  timestamp: string;
+  path: string;
 }
-
-export async function getSessionResponses(sessionId: string) {
-  const res = await api.get(`/responses/${sessionId}`);
-  return res.data;
-}
-
 ===== ./main.tsx =====
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import './index.css'
-import App from './App.tsx'
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import App from './App';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
-  </StrictMode>,
-)
-
+  </StrictMode>
+);
 ===== ./index.css =====
 :root {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
@@ -203,227 +134,805 @@ button:focus-visible {
 }
 
 ===== ./App.tsx =====
-import QuestionnairePage from "./pages/QuestionnairePage";
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { QuestionnairePage } from './components/QuestionnairePage';
+import './App.css';
 
-export default function App() {
-  return <QuestionnairePage />;
+function App() {
+  return (
+    <ErrorBoundary>
+      <div className="App">
+        <QuestionnairePage />
+      </div>
+    </ErrorBoundary>
+  );
 }
 
+export default App;
 ===== ./App.css =====
-#root {
-  max-width: 1280px;
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: #f5f5f5;
+  color: #333;
+  line-height: 1.6;
+}
+
+.App {
+  min-height: 100vh;
+  padding: 2rem 1rem;
+}
+
+button {
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 500;
+  border: none;
+  border-radius: 4px;
+  background-color: #007bff;
+  color: white;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+button:hover:not(:disabled) {
+  background-color: #0056b3;
+}
+
+button:disabled {
+  background-color: #ccc;
+  cursor: not-allowed;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.spinner {
+  border: 4px solid rgba(0, 0, 0, 0.1);
+  border-left-color: #007bff;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  animation: spin 1s linear infinite;
   margin: 0 auto;
-  padding: 2rem;
-  text-align: center;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: filter 300ms;
-}
-.logo:hover {
-  filter: drop-shadow(0 0 2em #646cffaa);
-}
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafbaa);
-}
-
-@keyframes logo-spin {
-  from {
-    transform: rotate(0deg);
-  }
+@keyframes spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  a:nth-of-type(2) .logo {
-    animation: logo-spin infinite 20s linear;
+h1 {
+  font-size: 2rem;
+  font-weight: 600;
+  color: #222;
+}
+
+h2 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+h3 {
+  font-size: 1.25rem;
+  font-weight: 500;
+  color: #444;
+}
+
+p {
+  margin-bottom: 0.5rem;
+}
+
+audio {
+  outline: none;
+}
+
+@media (max-width: 768px) {
+  .App {
+    padding: 1rem 0.5rem;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+  }
+
+  h2 {
+    font-size: 1.25rem;
+  }
+
+  button {
+    width: 100%;
+  }
+}
+===== ./all_frontend_code.txt =====
+
+===== ./services/QuestionnaireApiClient.ts =====
+import axios, { AxiosInstance, AxiosError } from 'axios';
+import { environment } from '../config/environment';
+import {
+  SessionStartResponse,
+  QuestionResponse,
+  ResponseSubmissionResult,
+  ErrorResponse,
+} from '../types/questionnaire';
+
+class QuestionnaireApiClient {
+  private client: AxiosInstance;
+
+  constructor() {
+    this.client = axios.create({
+      baseURL: `${environment.apiBaseUrl}/questionnaire`,
+      timeout: 30000,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    this.client.interceptors.response.use(
+      (response) => response,
+      (error: AxiosError<ErrorResponse>) => {
+        if (error.response?.data) {
+          console.error('API Error:', error.response.data);
+          throw new Error(error.response.data.message || 'An error occurred');
+        }
+        throw error;
+      }
+    );
+  }
+
+  async startSession(): Promise<SessionStartResponse> {
+    const response = await this.client.post<SessionStartResponse>('/start');
+    return response.data;
+  }
+
+  async getCurrentQuestion(sessionId: string): Promise<QuestionResponse> {
+    const response = await this.client.get<QuestionResponse>(
+      `/question/${sessionId}`
+    );
+    return response.data;
+  }
+
+  async getQuestionAudio(sessionId: string): Promise<Blob> {
+    const response = await this.client.get(`/question/${sessionId}/audio`, {
+      responseType: 'blob',
+    });
+    return response.data;
+  }
+
+  async submitVoiceResponse(
+    sessionId: string,
+    audioBlob: Blob
+  ): Promise<ResponseSubmissionResult> {
+    const formData = new FormData();
+    formData.append('audio', audioBlob, 'response.wav');
+
+    const response = await this.client.post<ResponseSubmissionResult>(
+      `/response/${sessionId}`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    );
+    return response.data;
+  }
+
+  async getSessionResponses(sessionId: string): Promise<Record<number, string>> {
+    const response = await this.client.get<Record<number, string>>(
+      `/responses/${sessionId}`
+    );
+    return response.data;
   }
 }
 
-.card {
-  padding: 2em;
+export const apiClient = new QuestionnaireApiClient();
+===== ./services/AudioRecordingService.ts =====
+class AudioRecordingService {
+  private mediaStream: MediaStream | null = null;
+  private audioContext: AudioContext | null = null;
+  private processor: ScriptProcessorNode | null = null;
+  private chunks: Float32Array[] = [];
+
+  async startRecording(): Promise<void> {
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          sampleRate: 16000,
+        },
+      });
+
+      this.audioContext = new AudioContext({ sampleRate: 16000 });
+      const source = this.audioContext.createMediaStreamSource(this.mediaStream);
+      this.processor = this.audioContext.createScriptProcessor(4096, 1, 1);
+
+      this.chunks = [];
+
+      this.processor.onaudioprocess = (e) => {
+        const channelData = e.inputBuffer.getChannelData(0);
+        this.chunks.push(new Float32Array(channelData));
+      };
+
+      source.connect(this.processor);
+      this.processor.connect(this.audioContext.destination);
+    } catch (error) {
+      console.error('Failed to start recording:', error);
+      throw new Error('Failed to access microphone. Please check permissions.');
+    }
+  }
+
+  async stopRecording(): Promise<Blob> {
+    return new Promise((resolve) => {
+      if (this.processor) {
+        this.processor.disconnect();
+      }
+
+      if (this.mediaStream) {
+        this.mediaStream.getTracks().forEach((track) => track.stop());
+      }
+
+      if (this.audioContext) {
+        this.audioContext.close();
+      }
+
+      const pcm16 = this.floatTo16BitPCM(this.flattenChunks(this.chunks));
+      const wavBlob = this.encodeWAV(pcm16, 16000);
+
+      resolve(wavBlob);
+    });
+  }
+
+  private flattenChunks(chunks: Float32Array[]): Float32Array {
+    const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const result = new Float32Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return result;
+  }
+
+  private floatTo16BitPCM(float32: Float32Array): ArrayBuffer {
+    const buffer = new ArrayBuffer(float32.length * 2);
+    const view = new DataView(buffer);
+    let offset = 0;
+
+    for (let i = 0; i < float32.length; i++, offset += 2) {
+      const sample = Math.max(-1, Math.min(1, float32[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+
+    return buffer;
+  }
+
+  private encodeWAV(samples: ArrayBuffer, sampleRate: number): Blob {
+    const buffer = new ArrayBuffer(44 + samples.byteLength);
+    const view = new DataView(buffer);
+
+    this.writeString(view, 0, 'RIFF');
+    view.setUint32(4, 36 + samples.byteLength, true);
+    this.writeString(view, 8, 'WAVE');
+    this.writeString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    this.writeString(view, 36, 'data');
+    view.setUint32(40, samples.byteLength, true);
+
+    const samplesView = new Uint8Array(samples);
+    new Uint8Array(buffer, 44).set(samplesView);
+
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  private writeString(view: DataView, offset: number, text: string): void {
+    for (let i = 0; i < text.length; i++) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  }
 }
 
-.read-the-docs {
-  color: #888;
-}
+export const audioRecordingService = new AudioRecordingService();
+===== ./components/AudioPlayer.tsx =====
 
-===== ./all_frontend_code.txt =====
+import { useEffect, useRef, useState } from 'react';
+import { LoadingSpinner } from './LoadingSpinner';
+import { apiClient } from '../services/QuestionnaireApiClient';
 
-===== ./components/QuestionPlayer.tsx =====
-import { useEffect, useRef, useState } from "react";
-import { getQuestionAudio } from "../api/questionnaireApi";
-
-interface Props {
+interface AudioPlayerProps {
   sessionId: string;
-  questionId: number; // add this
+  questionId: number;
 }
 
-export default function QuestionPlayer({ sessionId, questionId }: Props) {
+export const AudioPlayer: React.FC<AudioPlayerProps> = ({ sessionId, questionId }) => {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
-    async function loadAudio() {
-      const blob = await getQuestionAudio(sessionId);
-      const url = URL.createObjectURL(blob);
-      setAudioUrl(url);
+    let mounted = true;
 
-      // Attempt to play automatically
-      setTimeout(() => {
-        audioRef.current?.play().catch(() => {
-          console.log("Autoplay blocked. Will play on user interaction.");
-        });
-      }, 100);
-    }
+    const loadAudio = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const blob = await apiClient.getQuestionAudio(sessionId);
+        
+        if (mounted) {
+          const url = URL.createObjectURL(blob);
+          setAudioUrl(url);
+          setLoading(false);
 
-    if (questionId) loadAudio();
+          setTimeout(() => {
+            audioRef.current?.play().catch((err) => {
+              console.log('Autoplay blocked:', err);
+            });
+          }, 100);
+        }
+      } catch (err) {
+        if (mounted) {
+          console.error('Failed to load audio:', err);
+          setError('Failed to load audio');
+          setLoading(false);
+        }
+      }
+    };
+
+    loadAudio();
+
+    return () => {
+      mounted = false;
+      if (audioUrl) {
+        URL.revokeObjectURL(audioUrl);
+      }
+    };
   }, [sessionId, questionId]);
 
-  if (!audioUrl) return <p>Loading question audio…</p>;
+  if (loading) return <LoadingSpinner message="Loading audio..." />;
+  if (error) return <p style={{ color: 'red' }}>{error}</p>;
+  if (!audioUrl) return null;
 
   return (
     <audio
       ref={audioRef}
       src={audioUrl}
       controls
-      onEnded={() => console.log("Question audio finished")}
+      style={{ width: '100%', marginBottom: '1rem' }}
     />
   );
-}
-
-===== ./components/VoiceRecorder.tsx =====
-import { useAudioRecorder } from "../hooks/useAudioRecorder";
+};
+===== ./components/ErrorBoundary.tsx =====
+import React, { Component, ErrorInfo, ReactNode } from 'react';
 
 interface Props {
-  onRecorded: (audio: Blob) => void;
+  children: ReactNode;
 }
 
-export default function VoiceRecorder({ onRecorded }: Props) {
-  const { start, stop, recording } = useAudioRecorder();
+interface State {
+  hasError: boolean;
+  error: Error | null;
+}
 
-  async function handleStop() {
-    const blob = await stop();
-    onRecorded(blob);
+export class ErrorBoundary extends Component<Props, State> {
+  constructor(props: Props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error): State {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error('ErrorBoundary caught:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: '2rem', textAlign: 'center' }}>
+          <h2>Something went wrong</h2>
+          <p>{this.state.error?.message || 'An unexpected error occurred'}</p>
+          <button onClick={() => window.location.reload()}>Reload Page</button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+===== ./components/QuestionDisplay.tsx =====
+import { Question } from '../types/questionnaire';
+
+interface QuestionDisplayProps {
+  question: Question;
+  questionNumber: number;
+  totalQuestions: number;
+}
+
+export const QuestionDisplay: React.FC<QuestionDisplayProps> = ({
+  question,
+  questionNumber,
+  totalQuestions,
+}) => (
+  <div style={{ marginBottom: '1.5rem' }}>
+    <p style={{ color: '#666', fontSize: '0.9rem' }}>
+      Question {questionNumber} of {totalQuestions}
+    </p>
+    <h3 style={{ marginBottom: '1rem', lineHeight: '1.5' }}>{question.text}</h3>
+  </div>
+);
+===== ./components/QuestionnairePage.tsx =====
+import React, { useState } from 'react';
+import { useQuestionnaire } from '../hooks/useQuestionnaire';
+import { QuestionDisplay } from './QuestionDisplay';
+import { AudioPlayer } from './AudioPlayer';
+import { VoiceRecorder } from './VoiceRecorder';
+import { LoadingSpinner } from './LoadingSpinner';
+import { ResponseSubmissionResult } from '../types/questionnaire';
+
+export const QuestionnairePage: React.FC = () => {
+  const {
+    sessionId,
+    question,
+    completed,
+    loading,
+    error,
+    totalQuestions,
+    currentQuestionNumber,
+    lastTranscript,
+    retriesRemaining,
+    submitResponse,
+    resetError,
+  } = useQuestionnaire();
+
+  const [processingResponse, setProcessingResponse] = useState(false);
+  const [lastResult, setLastResult] = useState<ResponseSubmissionResult | null>(null);
+
+  const handleRecorded = async (audioBlob: Blob) => {
+    setProcessingResponse(true);
+    setLastResult(null);
+
+    try {
+      const result = await submitResponse(audioBlob);
+      setLastResult(result);
+    } catch (err) {
+      console.error('Failed to submit response:', err);
+    } finally {
+      setProcessingResponse(false);
+    }
+  };
+
+  if (loading && !sessionId) {
+    return <LoadingSpinner message="Starting questionnaire..." />;
+  }
+
+  if (error) {
+    return (
+      <div style={{ padding: '2rem', textAlign: 'center' }}>
+        <h2 style={{ color: '#dc3545' }}>Error</h2>
+        <p>{error}</p>
+        <button onClick={resetError} style={{ marginTop: '1rem' }}>
+          Try Again
+        </button>
+      </div>
+    );
+  }
+
+  if (completed) {
+    return (
+      <div style={{ padding: '2rem', textAlign: 'center' }}>
+        <h2 style={{ color: '#28a745' }}>✅ Questionnaire Completed</h2>
+        <p>Thank you for completing the questionnaire. Your responses have been recorded.</p>
+      </div>
+    );
+  }
+
+  if (!question || !sessionId) {
+    return <LoadingSpinner />;
   }
 
   return (
-    <div>
-      {!recording ? (
-        <button onClick={start}>🎙 Start Recording</button>
-      ) : (
-        <button onClick={handleStop}>⏹ Stop & Submit</button>
+    <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem' }}>
+      <h1 style={{ marginBottom: '2rem' }}>Health Questionnaire</h1>
+
+      <QuestionDisplay
+        question={question}
+        questionNumber={currentQuestionNumber}
+        totalQuestions={totalQuestions}
+      />
+
+      <AudioPlayer sessionId={sessionId} questionId={question.id} />
+
+      <VoiceRecorder
+        onRecorded={handleRecorded}
+        disabled={processingResponse}
+      />
+
+      {processingResponse && <LoadingSpinner message="Processing your answer..." />}
+
+      {lastResult && lastResult.status === 'RETRY' && (
+        <div
+          style={{
+            marginTop: '1rem',
+            padding: '1rem',
+            backgroundColor: '#fff3cd',
+            border: '1px solid #ffc107',
+            borderRadius: '4px',
+          }}
+        >
+          <p style={{ fontWeight: 'bold', color: '#856404' }}>
+            {lastResult.message}
+          </p>
+          {lastResult.transcript && (
+            <p style={{ fontSize: '0.9rem', color: '#666' }}>
+              You said: "{lastResult.transcript}"
+            </p>
+          )}
+          <p style={{ fontSize: '0.9rem', color: '#856404' }}>
+            {retriesRemaining} {retriesRemaining === 1 ? 'attempt' : 'attempts'} remaining
+          </p>
+        </div>
+      )}
+
+      {lastTranscript && lastResult?.status === 'SUCCESS' && (
+        <div
+          style={{
+            marginTop: '1rem',
+            padding: '1rem',
+            backgroundColor: '#d4edda',
+            border: '1px solid #28a745',
+            borderRadius: '4px',
+          }}
+        >
+          <p style={{ color: '#155724', margin: 0 }}>
+            ✓ Response recorded: "{lastTranscript}"
+          </p>
+        </div>
       )}
     </div>
   );
+};
+===== ./components/VoiceRecorder.tsx =====
+import { useAudioRecorder } from '../hooks/useAudioRecorder';
+
+interface VoiceRecorderProps {
+  onRecorded: (audioBlob: Blob) => Promise<void>;
+  disabled?: boolean;
 }
 
-===== ./assets/react.svg =====
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true" role="img" class="iconify iconify--logos" width="35.93" height="32" preserveAspectRatio="xMidYMid meet" viewBox="0 0 256 228"><path fill="#00D8FF" d="M210.483 73.824a171.49 171.49 0 0 0-8.24-2.597c.465-1.9.893-3.777 1.273-5.621c6.238-30.281 2.16-54.676-11.769-62.708c-13.355-7.7-35.196.329-57.254 19.526a171.23 171.23 0 0 0-6.375 5.848a155.866 155.866 0 0 0-4.241-3.917C100.759 3.829 77.587-4.822 63.673 3.233C50.33 10.957 46.379 33.89 51.995 62.588a170.974 170.974 0 0 0 1.892 8.48c-3.28.932-6.445 1.924-9.474 2.98C17.309 83.498 0 98.307 0 113.668c0 15.865 18.582 31.778 46.812 41.427a145.52 145.52 0 0 0 6.921 2.165a167.467 167.467 0 0 0-2.01 9.138c-5.354 28.2-1.173 50.591 12.134 58.266c13.744 7.926 36.812-.22 59.273-19.855a145.567 145.567 0 0 0 5.342-4.923a168.064 168.064 0 0 0 6.92 6.314c21.758 18.722 43.246 26.282 56.54 18.586c13.731-7.949 18.194-32.003 12.4-61.268a145.016 145.016 0 0 0-1.535-6.842c1.62-.48 3.21-.974 4.76-1.488c29.348-9.723 48.443-25.443 48.443-41.52c0-15.417-17.868-30.326-45.517-39.844Zm-6.365 70.984c-1.4.463-2.836.91-4.3 1.345c-3.24-10.257-7.612-21.163-12.963-32.432c5.106-11 9.31-21.767 12.459-31.957c2.619.758 5.16 1.557 7.61 2.4c23.69 8.156 38.14 20.213 38.14 29.504c0 9.896-15.606 22.743-40.946 31.14Zm-10.514 20.834c2.562 12.94 2.927 24.64 1.23 33.787c-1.524 8.219-4.59 13.698-8.382 15.893c-8.067 4.67-25.32-1.4-43.927-17.412a156.726 156.726 0 0 1-6.437-5.87c7.214-7.889 14.423-17.06 21.459-27.246c12.376-1.098 24.068-2.894 34.671-5.345a134.17 134.17 0 0 1 1.386 6.193ZM87.276 214.515c-7.882 2.783-14.16 2.863-17.955.675c-8.075-4.657-11.432-22.636-6.853-46.752a156.923 156.923 0 0 1 1.869-8.499c10.486 2.32 22.093 3.988 34.498 4.994c7.084 9.967 14.501 19.128 21.976 27.15a134.668 134.668 0 0 1-4.877 4.492c-9.933 8.682-19.886 14.842-28.658 17.94ZM50.35 144.747c-12.483-4.267-22.792-9.812-29.858-15.863c-6.35-5.437-9.555-10.836-9.555-15.216c0-9.322 13.897-21.212 37.076-29.293c2.813-.98 5.757-1.905 8.812-2.773c3.204 10.42 7.406 21.315 12.477 32.332c-5.137 11.18-9.399 22.249-12.634 32.792a134.718 134.718 0 0 1-6.318-1.979Zm12.378-84.26c-4.811-24.587-1.616-43.134 6.425-47.789c8.564-4.958 27.502 2.111 47.463 19.835a144.318 144.318 0 0 1 3.841 3.545c-7.438 7.987-14.787 17.08-21.808 26.988c-12.04 1.116-23.565 2.908-34.161 5.309a160.342 160.342 0 0 1-1.76-7.887Zm110.427 27.268a347.8 347.8 0 0 0-7.785-12.803c8.168 1.033 15.994 2.404 23.343 4.08c-2.206 7.072-4.956 14.465-8.193 22.045a381.151 381.151 0 0 0-7.365-13.322Zm-45.032-43.861c5.044 5.465 10.096 11.566 15.065 18.186a322.04 322.04 0 0 0-30.257-.006c4.974-6.559 10.069-12.652 15.192-18.18ZM82.802 87.83a323.167 323.167 0 0 0-7.227 13.238c-3.184-7.553-5.909-14.98-8.134-22.152c7.304-1.634 15.093-2.97 23.209-3.984a321.524 321.524 0 0 0-7.848 12.897Zm8.081 65.352c-8.385-.936-16.291-2.203-23.593-3.793c2.26-7.3 5.045-14.885 8.298-22.6a321.187 321.187 0 0 0 7.257 13.246c2.594 4.48 5.28 8.868 8.038 13.147Zm37.542 31.03c-5.184-5.592-10.354-11.779-15.403-18.433c4.902.192 9.899.29 14.978.29c5.218 0 10.376-.117 15.453-.343c-4.985 6.774-10.018 12.97-15.028 18.486Zm52.198-57.817c3.422 7.8 6.306 15.345 8.596 22.52c-7.422 1.694-15.436 3.058-23.88 4.071a382.417 382.417 0 0 0 7.859-13.026a347.403 347.403 0 0 0 7.425-13.565Zm-16.898 8.101a358.557 358.557 0 0 1-12.281 19.815a329.4 329.4 0 0 1-23.444.823c-7.967 0-15.716-.248-23.178-.732a310.202 310.202 0 0 1-12.513-19.846h.001a307.41 307.41 0 0 1-10.923-20.627a310.278 310.278 0 0 1 10.89-20.637l-.001.001a307.318 307.318 0 0 1 12.413-19.761c7.613-.576 15.42-.876 23.31-.876H128c7.926 0 15.743.303 23.354.883a329.357 329.357 0 0 1 12.335 19.695a358.489 358.489 0 0 1 11.036 20.54a329.472 329.472 0 0 1-11 20.722Zm22.56-122.124c8.572 4.944 11.906 24.881 6.52 51.026c-.344 1.668-.73 3.367-1.15 5.09c-10.622-2.452-22.155-4.275-34.23-5.408c-7.034-10.017-14.323-19.124-21.64-27.008a160.789 160.789 0 0 1 5.888-5.4c18.9-16.447 36.564-22.941 44.612-18.3ZM128 90.808c12.625 0 22.86 10.235 22.86 22.86s-10.235 22.86-22.86 22.86s-22.86-10.235-22.86-22.86s10.235-22.86 22.86-22.86Z"></path></svg>
+export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecorded, disabled }) => {
+  const { isRecording, error, startRecording, stopRecording, resetError } = useAudioRecorder();
+
+  const handleStop = async () => {
+    try {
+      const blob = await stopRecording();
+      await onRecorded(blob);
+    } catch (err) {
+      console.error('Failed to process recording:', err);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: '1rem' }}>
+      {error && (
+        <div style={{ color: 'red', marginBottom: '1rem' }}>
+          {error}
+          <button onClick={resetError} style={{ marginLeft: '1rem' }}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {!isRecording ? (
+        <button onClick={startRecording} disabled={disabled}>
+          🎙️ Start Recording
+        </button>
+      ) : (
+        <button onClick={handleStop} style={{ backgroundColor: '#dc3545', color: 'white' }}>
+          ⏹ Stop & Submit
+        </button>
+      )}
+
+      {isRecording && (
+        <p style={{ color: '#28a745', marginTop: '0.5rem', fontWeight: 'bold' }}>
+          🔴 Recording in progress...
+        </p>
+      )}
+    </div>
+  );
+};
+
+===== ./components/LoadingSpinner.tsx =====
+export const LoadingSpinner: React.FC<{ message?: string }> = ({ message }) => (
+  <div style={{ textAlign: 'center', padding: '2rem' }}>
+    <div className="spinner"></div>
+    {message && <p>{message}</p>}
+  </div>
+);
+
+===== ./hooks/useQuestionnaire.ts =====
+import { useState, useEffect, useCallback } from 'react';
+import { apiClient } from '../services/QuestionnaireApiClient';
+import { Question, QuestionResponse, ResponseSubmissionResult } from '../types/questionnaire';
+
+interface QuestionnaireState {
+  sessionId: string | null;
+  question: Question | null;
+  completed: boolean;
+  loading: boolean;
+  error: string | null;
+  totalQuestions: number;
+  currentQuestionNumber: number;
+  lastTranscript: string | null;
+  retriesRemaining: number;
+}
+
+export const useQuestionnaire = () => {
+  const [state, setState] = useState<QuestionnaireState>({
+    sessionId: null,
+    question: null,
+    completed: false,
+    loading: true,
+    error: null,
+    totalQuestions: 0,
+    currentQuestionNumber: 0,
+    lastTranscript: null,
+    retriesRemaining: 3,
+  });
+
+  useEffect(() => {
+    initializeSession();
+  }, []);
+
+  const initializeSession = async () => {
+    try {
+      setState((prev) => ({ ...prev, loading: true, error: null }));
+
+      const { sessionId } = await apiClient.startSession();
+      const questionData = await apiClient.getCurrentQuestion(sessionId);
+
+      setState({
+        sessionId,
+        question: questionData.question,
+        completed: questionData.completed,
+        loading: false,
+        error: null,
+        totalQuestions: questionData.totalQuestions,
+        currentQuestionNumber: questionData.currentQuestionNumber,
+        lastTranscript: null,
+        retriesRemaining: 3,
+      });
+    } catch (error) {
+      console.error('Failed to initialize session:', error);
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error: error instanceof Error ? error.message : 'Failed to start questionnaire',
+      }));
+    }
+  };
+
+  const submitResponse = useCallback(
+    async (audioBlob: Blob): Promise<ResponseSubmissionResult> => {
+      if (!state.sessionId) {
+        throw new Error('No active session');
+      }
+
+      setState((prev) => ({ ...prev, loading: true, error: null }));
+
+      try {
+        const result = await apiClient.submitVoiceResponse(state.sessionId, audioBlob);
+
+        setState((prev) => ({
+          ...prev,
+          question: result.nextQuestion,
+          completed: result.completed,
+          loading: false,
+          lastTranscript: result.transcript,
+          retriesRemaining: result.retriesRemaining,
+          currentQuestionNumber: result.nextQuestion
+            ? prev.currentQuestionNumber + 1
+            : prev.currentQuestionNumber,
+        }));
+
+        return result;
+      } catch (error) {
+        console.error('Failed to submit response:', error);
+        const errorMessage =
+          error instanceof Error ? error.message : 'Failed to process response';
+        setState((prev) => ({
+          ...prev,
+          loading: false,
+          error: errorMessage,
+        }));
+        throw error;
+      }
+    },
+    [state.sessionId]
+  );
+
+  const resetError = useCallback(() => {
+    setState((prev) => ({ ...prev, error: null }));
+  }, []);
+
+  return {
+    sessionId: state.sessionId,
+    question: state.question,
+    completed: state.completed,
+    loading: state.loading,
+    error: state.error,
+    totalQuestions: state.totalQuestions,
+    currentQuestionNumber: state.currentQuestionNumber,
+    lastTranscript: state.lastTranscript,
+    retriesRemaining: state.retriesRemaining,
+    submitResponse,
+    resetError,
+  };
+};
 ===== ./hooks/useAudioRecorder.ts =====
-import { useRef, useState } from "react";
+import { useState, useCallback } from 'react';
+import { audioRecordingService } from '../services/AudioRecordingService';
 
-export function useAudioRecorder() {
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const chunksRef = useRef<Float32Array[]>([]);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const [recording, setRecording] = useState(false);
+export const useAudioRecorder = () => {
+  const [isRecording, setIsRecording] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  async function start() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    mediaStreamRef.current = stream;
+  const startRecording = useCallback(async () => {
+    try {
+      setError(null);
+      await audioRecordingService.startRecording();
+      setIsRecording(true);
+    } catch (err) {
+      console.error('Failed to start recording:', err);
+      setError(
+        err instanceof Error ? err.message : 'Failed to start recording'
+      );
+      setIsRecording(false);
+    }
+  }, []);
 
-    const audioContext = new AudioContext({ sampleRate: 16000 });
-    audioContextRef.current = audioContext;
+  const stopRecording = useCallback(async (): Promise<Blob> => {
+    try {
+      const audioBlob = await audioRecordingService.stopRecording();
+      setIsRecording(false);
+      return audioBlob;
+    } catch (err) {
+      console.error('Failed to stop recording:', err);
+      setError(err instanceof Error ? err.message : 'Failed to stop recording');
+      setIsRecording(false);
+      throw err;
+    }
+  }, []);
 
-    const source = audioContext.createMediaStreamSource(stream);
-    const processor = audioContext.createScriptProcessor(4096, 1, 1);
-    processorRef.current = processor;
+  const resetError = useCallback(() => {
+    setError(null);
+  }, []);
 
-    chunksRef.current = [];
-
-    processor.onaudioprocess = (e) => {
-      chunksRef.current.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-    };
-
-    source.connect(processor);
-    processor.connect(audioContext.destination);
-
-    setRecording(true);
-  }
-
-  async function stop(): Promise<Blob> {
-    return new Promise((resolve) => {
-      processorRef.current?.disconnect();
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-      audioContextRef.current?.close();
-
-      const pcm16 = floatTo16BitPCM(flatten(chunksRef.current));
-      const wav = encodeWAV(pcm16, 16000);
-
-      setRecording(false);
-      resolve(new Blob([wav], { type: "audio/wav" }));
-    });
-  }
-
-  return { start, stop, recording };
-}
-
-/* helpers */
-
-function flatten(chunks: Float32Array[]) {
-  const length = chunks.reduce((a, b) => a + b.length, 0);
-  const result = new Float32Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return result;
-}
-
-function floatTo16BitPCM(float32: Float32Array) {
-  const buffer = new ArrayBuffer(float32.length * 2);
-  const view = new DataView(buffer);
-  let offset = 0;
-  for (let i = 0; i < float32.length; i++, offset += 2) {
-    let s = Math.max(-1, Math.min(1, float32[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return buffer;
-}
-
-function encodeWAV(samples: ArrayBuffer, sampleRate: number) {
-  const buffer = new ArrayBuffer(44 + samples.byteLength);
-  const view = new DataView(buffer);
-
-  write(view, 0, "RIFF");
-  view.setUint32(4, 36 + samples.byteLength, true);
-  write(view, 8, "WAVE");
-  write(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  write(view, 36, "data");
-  view.setUint32(40, samples.byteLength, true);
-  new Uint8Array(buffer, 44).set(new Uint8Array(samples));
-
-  return buffer;
-}
-
-function write(view: DataView, offset: number, text: string) {
-  for (let i = 0; i < text.length; i++) {
-    view.setUint8(offset + i, text.charCodeAt(i));
-  }
-}
-
+  return {
+    isRecording,
+    error,
+    startRecording,
+    stopRecording,
+    resetError,
+  };
+};

@@ -1,24 +1,48 @@
-import { useAudioRecorder } from "../hooks/useAudioRecorder";
+import { useAudioRecorder } from '../hooks/useAudioRecorder';
 
-interface Props {
-  onRecorded: (audio: Blob) => void;
+interface VoiceRecorderProps {
+  onRecorded: (audioBlob: Blob) => Promise<void>;
+  disabled?: boolean;
 }
 
-export default function VoiceRecorder({ onRecorded }: Props) {
-  const { start, stop, recording } = useAudioRecorder();
+export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecorded, disabled }) => {
+  const { isRecording, error, startRecording, stopRecording, resetError } = useAudioRecorder();
 
-  async function handleStop() {
-    const blob = await stop();
-    onRecorded(blob);
-  }
+  const handleStop = async () => {
+    try {
+      const blob = await stopRecording();
+      await onRecorded(blob);
+    } catch (err) {
+      console.error('Failed to process recording:', err);
+    }
+  };
 
   return (
-    <div>
-      {!recording ? (
-        <button onClick={start}>🎙 Start Recording</button>
+    <div style={{ marginTop: '1rem' }}>
+      {error && (
+        <div style={{ color: 'red', marginBottom: '1rem' }}>
+          {error}
+          <button onClick={resetError} style={{ marginLeft: '1rem' }}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {!isRecording ? (
+        <button onClick={startRecording} disabled={disabled}>
+          🎙️ Start Recording
+        </button>
       ) : (
-        <button onClick={handleStop}>⏹ Stop & Submit</button>
+        <button onClick={handleStop} style={{ backgroundColor: '#dc3545', color: 'white' }}>
+          ⏹ Stop & Submit
+        </button>
+      )}
+
+      {isRecording && (
+        <p style={{ color: '#28a745', marginTop: '0.5rem', fontWeight: 'bold' }}>
+          🔴 Recording in progress...
+        </p>
       )}
     </div>
   );
-}
+};
