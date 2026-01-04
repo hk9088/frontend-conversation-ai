@@ -181,7 +181,7 @@ button {
   background-color: #007bff;
   color: white;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: background-color 0.2s, transform 0.1s;
 }
 
 button:hover:not(:disabled) {
@@ -210,6 +210,15 @@ button:active:not(:disabled) {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
   }
 }
 
@@ -343,76 +352,245 @@ export const apiClient = new QuestionnaireApiClient();
 class AudioRecordingService {
   private mediaStream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
-  private processor: ScriptProcessorNode | null = null;
-  private chunks: Float32Array[] = [];
+  private mediaRecorder: MediaRecorder | null = null;
+  private audioChunks: Blob[] = [];
+  private silenceDetectionInterval: number | null = null;
+  private consecutiveSilenceChecks: number = 0;
+  private onSilenceCallback: ((blob: Blob) => void) | null = null;
+  private analyser: AnalyserNode | null = null;
+  private microphone: MediaStreamAudioSourceNode | null = null;
 
-  async startRecording(): Promise<void> {
+  // Simpler thresholds
+  private readonly SILENCE_THRESHOLD = 100; // Energy threshold (0-255 scale)
+  private readonly CONSECUTIVE_SILENCE_CHECKS = 10; // 20 checks * 100ms = 2 seconds
+  private readonly MIN_RECORDING_CHECKS = 10; // 10 checks * 100ms = 1 second minimum
+  private readonly CHECK_INTERVAL = 100; // Check every 100ms
+  
+  private recordingChecks: number = 0;
+  private hasDetectedSound: boolean = false;
+  private isStopping: boolean = false;
+
+  async startRecording(onSilenceDetected?: (blob: Blob) => void): Promise<void> {
     try {
+      console.log('🎙️ Starting recording...');
+      this.isStopping = false;
+      this.recordingChecks = 0;
+      this.consecutiveSilenceChecks = 0;
+      this.hasDetectedSound = false;
+
+      // Request microphone access
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           sampleRate: 16000,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
         },
       });
 
+      // Create audio context for silence detection
       this.audioContext = new AudioContext({ sampleRate: 16000 });
-      const source = this.audioContext.createMediaStreamSource(this.mediaStream);
-      this.processor = this.audioContext.createScriptProcessor(4096, 1, 1);
+      this.microphone = this.audioContext.createMediaStreamSource(this.mediaStream);
+      
+      // Create analyser for volume detection
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.5;
+      this.microphone.connect(this.analyser);
 
-      this.chunks = [];
+      // Create MediaRecorder for actual recording
+      const options = { mimeType: 'audio/webm' };
+      this.mediaRecorder = new MediaRecorder(this.mediaStream, options);
+      this.audioChunks = [];
 
-      this.processor.onaudioprocess = (e) => {
-        const channelData = e.inputBuffer.getChannelData(0);
-        this.chunks.push(new Float32Array(channelData));
+      this.mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          this.audioChunks.push(event.data);
+        }
       };
 
-      source.connect(this.processor);
-      this.processor.connect(this.audioContext.destination);
+      this.mediaRecorder.onstop = async () => {
+        if (this.audioChunks.length === 0) {
+          console.warn('⚠️ No audio chunks recorded');
+          return;
+        }
+
+        const webmBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
+        console.log('⏹️ Recording stopped, WebM size:', webmBlob.size, 'bytes');
+        
+        try {
+          const wavBlob = await this.convertToWav(webmBlob);
+          console.log('✅ Converted to WAV, size:', wavBlob.size, 'bytes');
+          
+          if (this.onSilenceCallback && wavBlob.size > 1000) {
+            console.log('📤 Calling silence callback');
+            this.onSilenceCallback(wavBlob);
+          } else {
+            console.warn('⚠️ WAV blob too small or no callback');
+          }
+        } catch (error) {
+          console.error('❌ Error converting audio:', error);
+        }
+      };
+
+      // Start recording
+      this.mediaRecorder.start(100);
+      this.onSilenceCallback = onSilenceDetected || null;
+
+      console.log('✅ Recording active');
+
+      // Start silence detection if callback provided
+      if (onSilenceDetected) {
+        this.startSilenceDetection();
+      }
     } catch (error) {
-      console.error('Failed to start recording:', error);
+      console.error('❌ Failed to start recording:', error);
       throw new Error('Failed to access microphone. Please check permissions.');
     }
   }
 
+  private startSilenceDetection(): void {
+    console.log('👂 Starting silence detection');
+    
+    this.silenceDetectionInterval = window.setInterval(() => {
+      if (!this.analyser || this.isStopping) return;
+
+      this.recordingChecks++;
+
+      // Get audio data
+      const bufferLength = this.analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+      this.analyser.getByteFrequencyData(dataArray);
+
+      // Calculate average energy level (simpler method)
+      let sum = 0;
+      for (let i = 0; i < bufferLength; i++) {
+        sum += dataArray[i];
+      }
+      const averageEnergy = sum / bufferLength;
+
+      // Log every 20 checks (every 2 seconds)
+      if (this.recordingChecks % 20 === 0) {
+        console.log(
+          `📊 Energy: ${averageEnergy.toFixed(2)} | ` +
+          `Silence checks: ${this.consecutiveSilenceChecks} | ` +
+          `Has sound: ${this.hasDetectedSound} | ` +
+          `Duration: ${(this.recordingChecks * this.CHECK_INTERVAL / 1000).toFixed(1)}s`
+        );
+      }
+
+      // Check if we have sound
+      if (averageEnergy > this.SILENCE_THRESHOLD) {
+        // Sound detected!
+        this.consecutiveSilenceChecks = 0;
+        
+        if (!this.hasDetectedSound) {
+          console.log('🔊 First sound detected! Energy:', averageEnergy.toFixed(2));
+          this.hasDetectedSound = true;
+        }
+      } else {
+        // Silence detected
+        this.consecutiveSilenceChecks++;
+      }
+
+      // Check if we should stop
+      if (
+        this.hasDetectedSound && 
+        this.recordingChecks >= this.MIN_RECORDING_CHECKS &&
+        this.consecutiveSilenceChecks >= this.CONSECUTIVE_SILENCE_CHECKS
+      ) {
+        const silenceDuration = (this.consecutiveSilenceChecks * this.CHECK_INTERVAL / 1000).toFixed(1);
+        console.log(`🤫 Silence detected for ${silenceDuration}s - stopping recording`);
+        this.handleSilenceDetected();
+      }
+    }, this.CHECK_INTERVAL);
+  }
+
+  private async handleSilenceDetected(): Promise<void> {
+    if (this.isStopping) {
+      console.log('⚠️ Already stopping, ignoring duplicate call');
+      return;
+    }
+
+    this.isStopping = true;
+    console.log('🛑 Handling silence detection - stopping recording');
+
+    if (this.silenceDetectionInterval) {
+      clearInterval(this.silenceDetectionInterval);
+      this.silenceDetectionInterval = null;
+    }
+
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+      this.mediaRecorder.stop();
+    }
+
+    // Don't cleanup here - let onstop handle it
+  }
+
   async stopRecording(): Promise<Blob> {
-    return new Promise((resolve) => {
-      if (this.processor) {
-        this.processor.disconnect();
+    return new Promise((resolve, reject) => {
+      console.log('✋ Manual stop recording called');
+
+      if (this.silenceDetectionInterval) {
+        clearInterval(this.silenceDetectionInterval);
+        this.silenceDetectionInterval = null;
       }
 
-      if (this.mediaStream) {
-        this.mediaStream.getTracks().forEach((track) => track.stop());
+      if (!this.mediaRecorder || this.mediaRecorder.state === 'inactive') {
+        reject(new Error('No active recording'));
+        return;
       }
 
-      if (this.audioContext) {
-        this.audioContext.close();
-      }
+      this.mediaRecorder.onstop = async () => {
+        try {
+          const webmBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
+          console.log('⏹️ Manual stop - WebM blob size:', webmBlob.size);
+          
+          const wavBlob = await this.convertToWav(webmBlob);
+          console.log('✅ Manual stop - WAV blob size:', wavBlob.size);
+          
+          this.cleanupResources();
+          resolve(wavBlob);
+        } catch (error) {
+          console.error('❌ Error processing audio:', error);
+          this.cleanupResources();
+          reject(error);
+        }
+      };
 
-      const pcm16 = this.floatTo16BitPCM(this.flattenChunks(this.chunks));
-      const wavBlob = this.encodeWAV(pcm16, 16000);
-
-      resolve(wavBlob);
+      this.mediaRecorder.stop();
     });
   }
 
-  private flattenChunks(chunks: Float32Array[]): Float32Array {
-    const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-    const result = new Float32Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.length;
+  private async convertToWav(webmBlob: Blob): Promise<Blob> {
+    const audioContext = new AudioContext({ sampleRate: 16000 });
+    
+    try {
+      const arrayBuffer = await webmBlob.arrayBuffer();
+      const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+      
+      console.log(`⏱️ Audio duration: ${audioBuffer.duration.toFixed(2)}s`);
+      
+      const channelData = audioBuffer.getChannelData(0);
+      const pcm16 = this.floatTo16BitPCM(channelData);
+      const wavBlob = this.encodeWAV(pcm16, audioBuffer.sampleRate);
+      
+      await audioContext.close();
+      return wavBlob;
+    } catch (error) {
+      await audioContext.close();
+      throw error;
     }
-    return result;
   }
 
-  private floatTo16BitPCM(float32: Float32Array): ArrayBuffer {
-    const buffer = new ArrayBuffer(float32.length * 2);
+  private floatTo16BitPCM(float32Array: Float32Array): ArrayBuffer {
+    const buffer = new ArrayBuffer(float32Array.length * 2);
     const view = new DataView(buffer);
     let offset = 0;
 
-    for (let i = 0; i < float32.length; i++, offset += 2) {
-      const sample = Math.max(-1, Math.min(1, float32[i]));
+    for (let i = 0; i < float32Array.length; i++, offset += 2) {
+      const sample = Math.max(-1, Math.min(1, float32Array[i]));
       view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
     }
 
@@ -448,11 +626,41 @@ class AudioRecordingService {
       view.setUint8(offset + i, text.charCodeAt(i));
     }
   }
+
+  private cleanupResources(): void {
+    console.log('🧹 Cleaning up resources');
+
+    if (this.microphone) {
+      this.microphone.disconnect();
+      this.microphone = null;
+    }
+
+    if (this.analyser) {
+      this.analyser.disconnect();
+      this.analyser = null;
+    }
+
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach((track) => track.stop());
+      this.mediaStream = null;
+    }
+
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      this.audioContext.close();
+      this.audioContext = null;
+    }
+
+    this.audioChunks = [];
+    this.onSilenceCallback = null;
+    this.hasDetectedSound = false;
+    this.isStopping = false;
+    this.recordingChecks = 0;
+    this.consecutiveSilenceChecks = 0;
+  }
 }
 
 export const audioRecordingService = new AudioRecordingService();
 ===== ./components/AudioPlayer.tsx =====
-
 import { useEffect, useRef, useState } from 'react';
 import { LoadingSpinner } from './LoadingSpinner';
 import { apiClient } from '../services/QuestionnaireApiClient';
@@ -460,12 +668,20 @@ import { apiClient } from '../services/QuestionnaireApiClient';
 interface AudioPlayerProps {
   sessionId: string;
   questionId: number;
+  onAudioEnded?: () => void;
+  autoPlay?: boolean;
 }
 
-export const AudioPlayer: React.FC<AudioPlayerProps> = ({ sessionId, questionId }) => {
+export const AudioPlayer: React.FC<AudioPlayerProps> = ({ 
+  sessionId, 
+  questionId, 
+  onAudioEnded,
+  autoPlay = true 
+}) => {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -481,12 +697,6 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({ sessionId, questionId 
           const url = URL.createObjectURL(blob);
           setAudioUrl(url);
           setLoading(false);
-
-          setTimeout(() => {
-            audioRef.current?.play().catch((err) => {
-              console.log('Autoplay blocked:', err);
-            });
-          }, 100);
         }
       } catch (err) {
         if (mounted) {
@@ -507,17 +717,64 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({ sessionId, questionId 
     };
   }, [sessionId, questionId]);
 
-  if (loading) return <LoadingSpinner message="Loading audio..." />;
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !audioUrl) return;
+
+    const handleEnded = () => {
+      setIsPlaying(false);
+      if (onAudioEnded) {
+        onAudioEnded();
+      }
+    };
+
+    const handlePlay = () => setIsPlaying(true);
+    const handlePause = () => setIsPlaying(false);
+
+    audio.addEventListener('ended', handleEnded);
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
+
+    if (autoPlay) {
+      const playTimeout = setTimeout(() => {
+        audio.play().catch((err) => {
+          console.log('Autoplay blocked:', err);
+        });
+      }, 500);
+
+      return () => {
+        clearTimeout(playTimeout);
+        audio.removeEventListener('ended', handleEnded);
+        audio.removeEventListener('play', handlePlay);
+        audio.removeEventListener('pause', handlePause);
+      };
+    }
+
+    return () => {
+      audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePause);
+    };
+  }, [audioUrl, autoPlay, onAudioEnded]);
+
+  if (loading) return <LoadingSpinner message="Loading question..." />;
   if (error) return <p style={{ color: 'red' }}>{error}</p>;
   if (!audioUrl) return null;
 
   return (
-    <audio
-      ref={audioRef}
-      src={audioUrl}
-      controls
-      style={{ width: '100%', marginBottom: '1rem' }}
-    />
+    <div style={{ marginBottom: '1rem' }}>
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        controls
+        style={{ width: '100%' }}
+      />
+      {isPlaying && (
+        <p style={{ color: '#007bff', fontSize: '0.9rem', marginTop: '0.5rem' }}>
+          🔊 Playing question...
+        </p>
+      )}
+    </div>
   );
 };
 ===== ./components/ErrorBoundary.tsx =====
@@ -582,7 +839,7 @@ export const QuestionDisplay: React.FC<QuestionDisplayProps> = ({
   </div>
 );
 ===== ./components/QuestionnairePage.tsx =====
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useQuestionnaire } from '../hooks/useQuestionnaire';
 import { QuestionDisplay } from './QuestionDisplay';
 import { AudioPlayer } from './AudioPlayer';
@@ -605,16 +862,41 @@ export const QuestionnairePage: React.FC = () => {
     resetError,
   } = useQuestionnaire();
 
+  const [hasStarted, setHasStarted] = useState(false);
   const [processingResponse, setProcessingResponse] = useState(false);
   const [lastResult, setLastResult] = useState<ResponseSubmissionResult | null>(null);
+  const [audioEnded, setAudioEnded] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingKey, setRecordingKey] = useState(0);
+
+  const handleStart = () => {
+    setHasStarted(true);
+  };
+
+  const handleAudioEnded = useCallback(() => {
+    setAudioEnded(true);
+  }, []);
 
   const handleRecorded = async (audioBlob: Blob) => {
+    console.log('handleRecorded called with blob size:', audioBlob.size);
+    
+    if (audioBlob.size < 1000) {
+      console.error('Audio blob too small:', audioBlob.size, 'bytes');
+      return;
+    }
+
     setProcessingResponse(true);
     setLastResult(null);
+    setAudioEnded(false);
 
     try {
       const result = await submitResponse(audioBlob);
+      console.log('Submit response result:', result);
       setLastResult(result);
+      
+      if (result.status === 'RETRY') {
+        setRecordingKey(prev => prev + 1);
+      }
     } catch (err) {
       console.error('Failed to submit response:', err);
     } finally {
@@ -622,27 +904,72 @@ export const QuestionnairePage: React.FC = () => {
     }
   };
 
+  const handleRecordingStateChange = useCallback((recording: boolean) => {
+    setIsRecording(recording);
+  }, []);
+
   if (loading && !sessionId) {
-    return <LoadingSpinner message="Starting questionnaire..." />;
+    return (
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem',
+        textAlign: 'center'
+      }}>
+        <LoadingSpinner message="Starting questionnaire..." />
+        <p style={{ marginTop: '1rem', color: '#666' }}>
+          Please wait while we prepare your health questionnaire
+        </p>
+      </div>
+    );
   }
 
   if (error) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2 style={{ color: '#dc3545' }}>Error</h2>
-        <p>{error}</p>
-        <button onClick={resetError} style={{ marginTop: '1rem' }}>
-          Try Again
-        </button>
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem', 
+        textAlign: 'center' 
+      }}>
+        <div style={{
+          padding: '2rem',
+          backgroundColor: '#f8d7da',
+          border: '1px solid #f5c6cb',
+          borderRadius: '8px'
+        }}>
+          <h2 style={{ color: '#dc3545', marginBottom: '1rem' }}>⚠️ Error</h2>
+          <p style={{ marginBottom: '1.5rem' }}>{error}</p>
+          <button onClick={resetError}>
+            Try Again
+          </button>
+        </div>
       </div>
     );
   }
 
   if (completed) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2 style={{ color: '#28a745' }}>✅ Questionnaire Completed</h2>
-        <p>Thank you for completing the questionnaire. Your responses have been recorded.</p>
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem', 
+        textAlign: 'center' 
+      }}>
+        <div style={{
+          padding: '3rem 2rem',
+          backgroundColor: '#d4edda',
+          border: '2px solid #28a745',
+          borderRadius: '8px'
+        }}>
+          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>✅</div>
+          <h2 style={{ color: '#28a745', marginBottom: '1rem' }}>
+            Questionnaire Completed
+          </h2>
+          <p style={{ fontSize: '1.1rem', color: '#155724' }}>
+            Thank you for completing the health questionnaire. Your responses have been recorded successfully.
+          </p>
+        </div>
       </div>
     );
   }
@@ -651,9 +978,117 @@ export const QuestionnairePage: React.FC = () => {
     return <LoadingSpinner />;
   }
 
+  // Show start screen before beginning
+  if (!hasStarted) {
+    return (
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem',
+        textAlign: 'center'
+      }}>
+        <div style={{
+          padding: '3rem 2rem',
+          backgroundColor: '#ffffff',
+          border: '2px solid #007bff',
+          borderRadius: '12px',
+          boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+        }}>
+          <div style={{ fontSize: '3.5rem', marginBottom: '1.5rem' }}>🎤</div>
+          <h1 style={{ marginBottom: '1rem', color: '#007bff' }}>
+            Health Questionnaire
+          </h1>
+          <p style={{ 
+            fontSize: '1.1rem', 
+            color: '#666', 
+            marginBottom: '1.5rem',
+            lineHeight: '1.8'
+          }}>
+            This questionnaire will ask you {totalQuestions} questions about your health.
+          </p>
+          <div style={{
+            backgroundColor: '#f8f9fa',
+            padding: '1.5rem',
+            borderRadius: '8px',
+            marginBottom: '2rem',
+            textAlign: 'left'
+          }}>
+            <h3 style={{ marginBottom: '1rem', color: '#333' }}>How it works:</h3>
+            <ul style={{ 
+              listStyle: 'none', 
+              padding: 0,
+              fontSize: '1rem',
+              color: '#555'
+            }}>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🔊</span>
+                Each question will be read aloud automatically
+              </li>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🎙️</span>
+                Recording will start automatically after the question
+              </li>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>⏹️</span>
+                Recording stops automatically when you finish speaking
+              </li>
+              <li style={{ display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>✅</span>
+                Your answer is submitted automatically
+              </li>
+            </ul>
+          </div>
+          <button 
+            onClick={handleStart}
+            style={{
+              padding: '1rem 2.5rem',
+              fontSize: '1.2rem',
+              fontWeight: '600',
+              backgroundColor: '#007bff',
+              color: 'white',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              transition: 'all 0.3s ease',
+              boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+            }}
+            onMouseOver={(e) => {
+              e.currentTarget.style.backgroundColor = '#0056b3';
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.3)';
+            }}
+            onMouseOut={(e) => {
+              e.currentTarget.style.backgroundColor = '#007bff';
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
+            }}
+          >
+            Start Questionnaire
+          </button>
+          <p style={{ 
+            marginTop: '1.5rem', 
+            fontSize: '0.9rem', 
+            color: '#999' 
+          }}>
+            Please ensure your microphone is connected and working
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem' }}>
-      <h1 style={{ marginBottom: '2rem' }}>Health Questionnaire</h1>
+      <div style={{ 
+        marginBottom: '2rem',
+        paddingBottom: '1rem',
+        borderBottom: '2px solid #e9ecef'
+      }}>
+        <h1 style={{ marginBottom: '0.5rem' }}>Health Questionnaire</h1>
+        <p style={{ color: '#666', fontSize: '0.95rem' }}>
+          Answer each question by speaking clearly after the question is read
+        </p>
+      </div>
 
       <QuestionDisplay
         question={question}
@@ -661,34 +1096,90 @@ export const QuestionnairePage: React.FC = () => {
         totalQuestions={totalQuestions}
       />
 
-      <AudioPlayer sessionId={sessionId} questionId={question.id} />
+      <div style={{
+        padding: '1.5rem',
+        backgroundColor: '#f8f9fa',
+        borderRadius: '8px',
+        marginBottom: '1.5rem'
+      }}>
+        <AudioPlayer 
+          key={`${question.id}-${recordingKey}`}
+          sessionId={sessionId} 
+          questionId={question.id}
+          onAudioEnded={handleAudioEnded}
+          autoPlay={true}
+        />
 
-      <VoiceRecorder
-        onRecorded={handleRecorded}
-        disabled={processingResponse}
-      />
+        {audioEnded && !processingResponse && (
+          <VoiceRecorder
+            key={recordingKey}
+            onRecorded={handleRecorded}
+            disabled={processingResponse}
+            autoStart={true}
+            onRecordingStateChange={handleRecordingStateChange}
+          />
+        )}
 
-      {processingResponse && <LoadingSpinner message="Processing your answer..." />}
+        {!audioEnded && !isRecording && (
+          <div style={{
+            padding: '1rem',
+            backgroundColor: '#e7f3ff',
+            border: '1px solid #b3d9ff',
+            borderRadius: '4px',
+            textAlign: 'center'
+          }}>
+            <p style={{ color: '#004085', margin: 0 }}>
+              🔊 Please listen to the question...
+            </p>
+          </div>
+        )}
+      </div>
+
+      {processingResponse && (
+        <div style={{
+          padding: '1.5rem',
+          backgroundColor: '#fff3cd',
+          border: '1px solid #ffc107',
+          borderRadius: '8px',
+          textAlign: 'center'
+        }}>
+          <LoadingSpinner message="Processing your answer..." />
+        </div>
+      )}
 
       {lastResult && lastResult.status === 'RETRY' && (
         <div
           style={{
             marginTop: '1rem',
-            padding: '1rem',
+            padding: '1.5rem',
             backgroundColor: '#fff3cd',
-            border: '1px solid #ffc107',
-            borderRadius: '4px',
+            border: '2px solid #ffc107',
+            borderRadius: '8px',
           }}
         >
-          <p style={{ fontWeight: 'bold', color: '#856404' }}>
-            {lastResult.message}
+          <p style={{ 
+            fontWeight: 'bold', 
+            color: '#856404',
+            marginBottom: '0.75rem',
+            fontSize: '1.05rem'
+          }}>
+            ⚠️ {lastResult.message}
           </p>
           {lastResult.transcript && (
-            <p style={{ fontSize: '0.9rem', color: '#666' }}>
-              You said: "{lastResult.transcript}"
+            <p style={{ 
+              fontSize: '0.95rem', 
+              color: '#666',
+              marginBottom: '0.75rem',
+              fontStyle: 'italic'
+            }}>
+              We heard: "{lastResult.transcript}"
             </p>
           )}
-          <p style={{ fontSize: '0.9rem', color: '#856404' }}>
+          <p style={{ 
+            fontSize: '0.9rem', 
+            color: '#856404',
+            margin: 0
+          }}>
             {retriesRemaining} {retriesRemaining === 1 ? 'attempt' : 'attempts'} remaining
           </p>
         </div>
@@ -698,14 +1189,18 @@ export const QuestionnairePage: React.FC = () => {
         <div
           style={{
             marginTop: '1rem',
-            padding: '1rem',
+            padding: '1.5rem',
             backgroundColor: '#d4edda',
-            border: '1px solid #28a745',
-            borderRadius: '4px',
+            border: '2px solid #28a745',
+            borderRadius: '8px',
           }}
         >
-          <p style={{ color: '#155724', margin: 0 }}>
-            ✓ Response recorded: "{lastTranscript}"
+          <p style={{ 
+            color: '#155724', 
+            margin: 0,
+            fontSize: '1.05rem'
+          }}>
+            ✅ Response recorded: "{lastTranscript}"
           </p>
         </div>
       )}
@@ -713,31 +1208,109 @@ export const QuestionnairePage: React.FC = () => {
   );
 };
 ===== ./components/VoiceRecorder.tsx =====
+import { useEffect, useState } from 'react';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 
 interface VoiceRecorderProps {
   onRecorded: (audioBlob: Blob) => Promise<void>;
   disabled?: boolean;
+  autoStart?: boolean;
+  onRecordingStateChange?: (isRecording: boolean) => void;
 }
 
-export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecorded, disabled }) => {
-  const { isRecording, error, startRecording, stopRecording, resetError } = useAudioRecorder();
+export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ 
+  onRecorded, 
+  disabled,
+  autoStart = false,
+  onRecordingStateChange
+}) => {
+  const { 
+    isRecording, 
+    error, 
+    startRecording, 
+    stopRecording, 
+    resetError 
+  } = useAudioRecorder({
+    onSilenceDetected: async (blob) => {
+      console.log('🔇 Silence callback triggered, blob size:', blob.size);
+      await onRecorded(blob);
+    }
+  });
 
-  const handleStop = async () => {
+  const [recordingDuration, setRecordingDuration] = useState(0);
+
+  useEffect(() => {
+    if (onRecordingStateChange) {
+      onRecordingStateChange(isRecording);
+    }
+  }, [isRecording, onRecordingStateChange]);
+
+  useEffect(() => {
+    if (autoStart && !disabled && !isRecording) {
+      const timer = setTimeout(() => {
+        console.log('🚀 Auto-starting recording in 500ms');
+        startRecording();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [autoStart, disabled, isRecording, startRecording]);
+
+  useEffect(() => {
+    let interval: number | null = null;
+    
+    if (isRecording) {
+      setRecordingDuration(0);
+      interval = window.setInterval(() => {
+        setRecordingDuration(prev => prev + 1);
+      }, 1000);
+    } else {
+      setRecordingDuration(0);
+    }
+
+    return () => {
+      if (interval) {
+        clearInterval(interval);
+      }
+    };
+  }, [isRecording]);
+
+  const handleManualStop = async () => {
     try {
+      console.log('👆 Manual stop button clicked');
       const blob = await stopRecording();
+      console.log('✅ Manual recording stopped, blob size:', blob.size);
       await onRecorded(blob);
     } catch (err) {
-      console.error('Failed to process recording:', err);
+      console.error('❌ Failed to process recording:', err);
     }
+  };
+
+  const formatDuration = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
   return (
     <div style={{ marginTop: '1rem' }}>
       {error && (
-        <div style={{ color: 'red', marginBottom: '1rem' }}>
-          {error}
-          <button onClick={resetError} style={{ marginLeft: '1rem' }}>
+        <div style={{ 
+          color: '#dc3545', 
+          marginBottom: '1rem',
+          padding: '0.75rem',
+          backgroundColor: '#f8d7da',
+          border: '1px solid #f5c6cb',
+          borderRadius: '4px'
+        }}>
+          <strong>Error:</strong> {error}
+          <button 
+            onClick={resetError} 
+            style={{ 
+              marginLeft: '1rem',
+              padding: '0.25rem 0.75rem',
+              fontSize: '0.875rem'
+            }}
+          >
             Dismiss
           </button>
         </div>
@@ -748,20 +1321,127 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({ onRecorded, disabl
           🎙️ Start Recording
         </button>
       ) : (
-        <button onClick={handleStop} style={{ backgroundColor: '#dc3545', color: 'white' }}>
-          ⏹ Stop & Submit
-        </button>
-      )}
+        <>
+          <button 
+            onClick={handleManualStop} 
+            style={{ 
+              backgroundColor: '#dc3545', 
+              color: 'white',
+              fontSize: '1.1rem',
+              padding: '1rem 2rem',
+              fontWeight: '600'
+            }}
+          >
+            ⏹ Stop Recording
+          </button>
+          
+          <div style={{ 
+            marginTop: '1rem',
+            padding: '1.5rem',
+            backgroundColor: '#d4edda',
+            border: '2px solid #28a745',
+            borderRadius: '8px'
+          }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '1rem',
+              paddingBottom: '1rem',
+              borderBottom: '1px solid #c3e6cb'
+            }}>
+              <p style={{ 
+                color: '#155724', 
+                margin: 0,
+                fontWeight: 'bold',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                fontSize: '1.2rem'
+              }}>
+                <span style={{ 
+                  display: 'inline-block',
+                  width: '14px',
+                  height: '14px',
+                  backgroundColor: '#dc3545',
+                  borderRadius: '50%',
+                  animation: 'pulse 1.5s ease-in-out infinite'
+                }} />
+                Recording... {formatDuration(recordingDuration)}
+              </p>
+            </div>
+            
+            <div style={{
+              backgroundColor: '#fff',
+              padding: '1rem',
+              borderRadius: '6px',
+              marginBottom: '1rem'
+            }}>
+              <p style={{ 
+                color: '#155724', 
+                margin: '0 0 0.5rem 0',
+                fontSize: '1rem',
+                fontWeight: '600'
+              }}>
+                🎤 Speak your answer now
+              </p>
+              <p style={{ 
+                color: '#666', 
+                margin: 0,
+                fontSize: '0.9rem'
+              }}>
+                The recording will automatically stop 2 seconds after you finish speaking
+              </p>
+            </div>
 
-      {isRecording && (
-        <p style={{ color: '#28a745', marginTop: '0.5rem', fontWeight: 'bold' }}>
-          🔴 Recording in progress...
-        </p>
+            <div style={{
+              backgroundColor: '#e7f3ff',
+              padding: '1rem',
+              borderRadius: '6px',
+              border: '1px solid #b3d9ff',
+              marginBottom: '1rem'
+            }}>
+              <p style={{ 
+                color: '#004085', 
+                margin: '0 0 0.5rem 0',
+                fontSize: '0.9rem',
+                fontWeight: '600'
+              }}>
+                📊 Check browser console (F12) for debug info:
+              </p>
+              <ul style={{
+                margin: 0,
+                paddingLeft: '1.5rem',
+                color: '#004085',
+                fontSize: '0.85rem'
+              }}>
+                <li>Energy levels (should be {'>'} 5 when speaking)</li>
+                <li>Silence detection status</li>
+                <li>Recording duration</li>
+              </ul>
+            </div>
+
+            <div style={{
+              backgroundColor: '#fff3cd',
+              padding: '0.75rem',
+              borderRadius: '6px',
+              border: '1px solid #ffc107'
+            }}>
+              <p style={{ 
+                color: '#856404', 
+                margin: 0,
+                fontSize: '0.85rem',
+                textAlign: 'center'
+              }}>
+                💡 If auto-stop doesn't work, click the red "Stop Recording" button above
+              </p>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );
 };
-
 ===== ./components/LoadingSpinner.tsx =====
 export const LoadingSpinner: React.FC<{ message?: string }> = ({ message }) => (
   <div style={{ textAlign: 'center', padding: '2rem' }}>
@@ -893,14 +1573,27 @@ export const useQuestionnaire = () => {
 import { useState, useCallback } from 'react';
 import { audioRecordingService } from '../services/AudioRecordingService';
 
-export const useAudioRecorder = () => {
+interface UseAudioRecorderOptions {
+  onSilenceDetected?: (blob: Blob) => void;
+}
+
+export const useAudioRecorder = (options?: UseAudioRecorderOptions) => {
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const startRecording = useCallback(async () => {
     try {
       setError(null);
-      await audioRecordingService.startRecording();
+      await audioRecordingService.startRecording(
+        options?.onSilenceDetected 
+          ? async (blob) => {
+              setIsRecording(false);
+              if (options.onSilenceDetected) {
+                options.onSilenceDetected(blob);
+              }
+            }
+          : undefined
+      );
       setIsRecording(true);
     } catch (err) {
       console.error('Failed to start recording:', err);
@@ -909,7 +1602,7 @@ export const useAudioRecorder = () => {
       );
       setIsRecording(false);
     }
-  }, []);
+  }, [options]);
 
   const stopRecording = useCallback(async (): Promise<Blob> => {
     try {

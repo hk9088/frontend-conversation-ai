@@ -1,14 +1,27 @@
 import { useState, useCallback } from 'react';
 import { audioRecordingService } from '../services/AudioRecordingService';
 
-export const useAudioRecorder = () => {
+interface UseAudioRecorderOptions {
+  onSilenceDetected?: (blob: Blob) => void;
+}
+
+export const useAudioRecorder = (options?: UseAudioRecorderOptions) => {
   const [isRecording, setIsRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const startRecording = useCallback(async () => {
     try {
       setError(null);
-      await audioRecordingService.startRecording();
+      await audioRecordingService.startRecording(
+        options?.onSilenceDetected 
+          ? async (blob) => {
+              setIsRecording(false);
+              if (options.onSilenceDetected) {
+                options.onSilenceDetected(blob);
+              }
+            }
+          : undefined
+      );
       setIsRecording(true);
     } catch (err) {
       console.error('Failed to start recording:', err);
@@ -17,7 +30,7 @@ export const useAudioRecorder = () => {
       );
       setIsRecording(false);
     }
-  }, []);
+  }, [options]);
 
   const stopRecording = useCallback(async (): Promise<Blob> => {
     try {

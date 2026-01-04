@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useQuestionnaire } from '../hooks/useQuestionnaire';
 import { QuestionDisplay } from './QuestionDisplay';
 import { AudioPlayer } from './AudioPlayer';
@@ -21,16 +21,41 @@ export const QuestionnairePage: React.FC = () => {
     resetError,
   } = useQuestionnaire();
 
+  const [hasStarted, setHasStarted] = useState(false);
   const [processingResponse, setProcessingResponse] = useState(false);
   const [lastResult, setLastResult] = useState<ResponseSubmissionResult | null>(null);
+  const [audioEnded, setAudioEnded] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingKey, setRecordingKey] = useState(0);
+
+  const handleStart = () => {
+    setHasStarted(true);
+  };
+
+  const handleAudioEnded = useCallback(() => {
+    setAudioEnded(true);
+  }, []);
 
   const handleRecorded = async (audioBlob: Blob) => {
+    console.log('handleRecorded called with blob size:', audioBlob.size);
+    
+    if (audioBlob.size < 1000) {
+      console.error('Audio blob too small:', audioBlob.size, 'bytes');
+      return;
+    }
+
     setProcessingResponse(true);
     setLastResult(null);
+    setAudioEnded(false);
 
     try {
       const result = await submitResponse(audioBlob);
+      console.log('Submit response result:', result);
       setLastResult(result);
+      
+      if (result.status === 'RETRY') {
+        setRecordingKey(prev => prev + 1);
+      }
     } catch (err) {
       console.error('Failed to submit response:', err);
     } finally {
@@ -38,27 +63,72 @@ export const QuestionnairePage: React.FC = () => {
     }
   };
 
+  const handleRecordingStateChange = useCallback((recording: boolean) => {
+    setIsRecording(recording);
+  }, []);
+
   if (loading && !sessionId) {
-    return <LoadingSpinner message="Starting questionnaire..." />;
+    return (
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem',
+        textAlign: 'center'
+      }}>
+        <LoadingSpinner message="Starting questionnaire..." />
+        <p style={{ marginTop: '1rem', color: '#666' }}>
+          Please wait while we prepare your health questionnaire
+        </p>
+      </div>
+    );
   }
 
   if (error) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2 style={{ color: '#dc3545' }}>Error</h2>
-        <p>{error}</p>
-        <button onClick={resetError} style={{ marginTop: '1rem' }}>
-          Try Again
-        </button>
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem', 
+        textAlign: 'center' 
+      }}>
+        <div style={{
+          padding: '2rem',
+          backgroundColor: '#f8d7da',
+          border: '1px solid #f5c6cb',
+          borderRadius: '8px'
+        }}>
+          <h2 style={{ color: '#dc3545', marginBottom: '1rem' }}>⚠️ Error</h2>
+          <p style={{ marginBottom: '1.5rem' }}>{error}</p>
+          <button onClick={resetError}>
+            Try Again
+          </button>
+        </div>
       </div>
     );
   }
 
   if (completed) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2 style={{ color: '#28a745' }}>✅ Questionnaire Completed</h2>
-        <p>Thank you for completing the questionnaire. Your responses have been recorded.</p>
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem', 
+        textAlign: 'center' 
+      }}>
+        <div style={{
+          padding: '3rem 2rem',
+          backgroundColor: '#d4edda',
+          border: '2px solid #28a745',
+          borderRadius: '8px'
+        }}>
+          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>✅</div>
+          <h2 style={{ color: '#28a745', marginBottom: '1rem' }}>
+            Questionnaire Completed
+          </h2>
+          <p style={{ fontSize: '1.1rem', color: '#155724' }}>
+            Thank you for completing the health questionnaire. Your responses have been recorded successfully.
+          </p>
+        </div>
       </div>
     );
   }
@@ -67,9 +137,117 @@ export const QuestionnairePage: React.FC = () => {
     return <LoadingSpinner />;
   }
 
+  // Show start screen before beginning
+  if (!hasStarted) {
+    return (
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem',
+        textAlign: 'center'
+      }}>
+        <div style={{
+          padding: '3rem 2rem',
+          backgroundColor: '#ffffff',
+          border: '2px solid #007bff',
+          borderRadius: '12px',
+          boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+        }}>
+          <div style={{ fontSize: '3.5rem', marginBottom: '1.5rem' }}>🎤</div>
+          <h1 style={{ marginBottom: '1rem', color: '#007bff' }}>
+            Health Questionnaire
+          </h1>
+          <p style={{ 
+            fontSize: '1.1rem', 
+            color: '#666', 
+            marginBottom: '1.5rem',
+            lineHeight: '1.8'
+          }}>
+            This questionnaire will ask you {totalQuestions} questions about your health.
+          </p>
+          <div style={{
+            backgroundColor: '#f8f9fa',
+            padding: '1.5rem',
+            borderRadius: '8px',
+            marginBottom: '2rem',
+            textAlign: 'left'
+          }}>
+            <h3 style={{ marginBottom: '1rem', color: '#333' }}>How it works:</h3>
+            <ul style={{ 
+              listStyle: 'none', 
+              padding: 0,
+              fontSize: '1rem',
+              color: '#555'
+            }}>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🔊</span>
+                Each question will be read aloud automatically
+              </li>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🎙️</span>
+                Recording will start automatically after the question
+              </li>
+              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>⏹️</span>
+                Recording stops automatically when you finish speaking
+              </li>
+              <li style={{ display: 'flex', alignItems: 'center' }}>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>✅</span>
+                Your answer is submitted automatically
+              </li>
+            </ul>
+          </div>
+          <button 
+            onClick={handleStart}
+            style={{
+              padding: '1rem 2.5rem',
+              fontSize: '1.2rem',
+              fontWeight: '600',
+              backgroundColor: '#007bff',
+              color: 'white',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              transition: 'all 0.3s ease',
+              boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+            }}
+            onMouseOver={(e) => {
+              e.currentTarget.style.backgroundColor = '#0056b3';
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.3)';
+            }}
+            onMouseOut={(e) => {
+              e.currentTarget.style.backgroundColor = '#007bff';
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
+            }}
+          >
+            Start Questionnaire
+          </button>
+          <p style={{ 
+            marginTop: '1.5rem', 
+            fontSize: '0.9rem', 
+            color: '#999' 
+          }}>
+            Please ensure your microphone is connected and working
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem' }}>
-      <h1 style={{ marginBottom: '2rem' }}>Health Questionnaire</h1>
+      <div style={{ 
+        marginBottom: '2rem',
+        paddingBottom: '1rem',
+        borderBottom: '2px solid #e9ecef'
+      }}>
+        <h1 style={{ marginBottom: '0.5rem' }}>Health Questionnaire</h1>
+        <p style={{ color: '#666', fontSize: '0.95rem' }}>
+          Answer each question by speaking clearly after the question is read
+        </p>
+      </div>
 
       <QuestionDisplay
         question={question}
@@ -77,34 +255,90 @@ export const QuestionnairePage: React.FC = () => {
         totalQuestions={totalQuestions}
       />
 
-      <AudioPlayer sessionId={sessionId} questionId={question.id} />
+      <div style={{
+        padding: '1.5rem',
+        backgroundColor: '#f8f9fa',
+        borderRadius: '8px',
+        marginBottom: '1.5rem'
+      }}>
+        <AudioPlayer 
+          key={`${question.id}-${recordingKey}`}
+          sessionId={sessionId} 
+          questionId={question.id}
+          onAudioEnded={handleAudioEnded}
+          autoPlay={true}
+        />
 
-      <VoiceRecorder
-        onRecorded={handleRecorded}
-        disabled={processingResponse}
-      />
+        {audioEnded && !processingResponse && (
+          <VoiceRecorder
+            key={recordingKey}
+            onRecorded={handleRecorded}
+            disabled={processingResponse}
+            autoStart={true}
+            onRecordingStateChange={handleRecordingStateChange}
+          />
+        )}
 
-      {processingResponse && <LoadingSpinner message="Processing your answer..." />}
+        {!audioEnded && !isRecording && (
+          <div style={{
+            padding: '1rem',
+            backgroundColor: '#e7f3ff',
+            border: '1px solid #b3d9ff',
+            borderRadius: '4px',
+            textAlign: 'center'
+          }}>
+            <p style={{ color: '#004085', margin: 0 }}>
+              🔊 Please listen to the question...
+            </p>
+          </div>
+        )}
+      </div>
+
+      {processingResponse && (
+        <div style={{
+          padding: '1.5rem',
+          backgroundColor: '#fff3cd',
+          border: '1px solid #ffc107',
+          borderRadius: '8px',
+          textAlign: 'center'
+        }}>
+          <LoadingSpinner message="Processing your answer..." />
+        </div>
+      )}
 
       {lastResult && lastResult.status === 'RETRY' && (
         <div
           style={{
             marginTop: '1rem',
-            padding: '1rem',
+            padding: '1.5rem',
             backgroundColor: '#fff3cd',
-            border: '1px solid #ffc107',
-            borderRadius: '4px',
+            border: '2px solid #ffc107',
+            borderRadius: '8px',
           }}
         >
-          <p style={{ fontWeight: 'bold', color: '#856404' }}>
-            {lastResult.message}
+          <p style={{ 
+            fontWeight: 'bold', 
+            color: '#856404',
+            marginBottom: '0.75rem',
+            fontSize: '1.05rem'
+          }}>
+            ⚠️ {lastResult.message}
           </p>
           {lastResult.transcript && (
-            <p style={{ fontSize: '0.9rem', color: '#666' }}>
-              You said: "{lastResult.transcript}"
+            <p style={{ 
+              fontSize: '0.95rem', 
+              color: '#666',
+              marginBottom: '0.75rem',
+              fontStyle: 'italic'
+            }}>
+              We heard: "{lastResult.transcript}"
             </p>
           )}
-          <p style={{ fontSize: '0.9rem', color: '#856404' }}>
+          <p style={{ 
+            fontSize: '0.9rem', 
+            color: '#856404',
+            margin: 0
+          }}>
             {retriesRemaining} {retriesRemaining === 1 ? 'attempt' : 'attempts'} remaining
           </p>
         </div>
@@ -114,14 +348,18 @@ export const QuestionnairePage: React.FC = () => {
         <div
           style={{
             marginTop: '1rem',
-            padding: '1rem',
+            padding: '1.5rem',
             backgroundColor: '#d4edda',
-            border: '1px solid #28a745',
-            borderRadius: '4px',
+            border: '2px solid #28a745',
+            borderRadius: '8px',
           }}
         >
-          <p style={{ color: '#155724', margin: 0 }}>
-            ✓ Response recorded: "{lastTranscript}"
+          <p style={{ 
+            color: '#155724', 
+            margin: 0,
+            fontSize: '1.05rem'
+          }}>
+            ✅ Response recorded: "{lastTranscript}"
           </p>
         </div>
       )}
