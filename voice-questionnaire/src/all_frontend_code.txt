@@ -1,15 +1,5 @@
 ===== ./config/environment.ts =====
-const getApiBaseUrl = (): string => {
-  if (import.meta.env.VITE_API_BASE_URL) {
-    return import.meta.env.VITE_API_BASE_URL;
-  }
-  
-  if (import.meta.env.PROD) {
-    return '/api';
-  }
-  
-  return 'http://localhost:8080/api';
-};
+const getApiBaseUrl = (): string => '/api';
 
 export const environment = {
   apiBaseUrl: getApiBaseUrl(),
@@ -361,9 +351,9 @@ class AudioRecordingService {
   private microphone: MediaStreamAudioSourceNode | null = null;
 
   // Simpler thresholds
-  private readonly SILENCE_THRESHOLD = 100; // Energy threshold (0-255 scale)
+  private readonly SILENCE_THRESHOLD = 70; // Energy threshold (0-255 scale)
   private readonly CONSECUTIVE_SILENCE_CHECKS = 10; // 20 checks * 100ms = 2 seconds
-  private readonly MIN_RECORDING_CHECKS = 10; // 10 checks * 100ms = 1 second minimum
+  private readonly MIN_RECORDING_CHECKS = 20; // 20 checks * 100ms = 2 second minimum
   private readonly CHECK_INTERVAL = 100; // Check every 100ms
   
   private recordingChecks: number = 0;
@@ -778,7 +768,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   );
 };
 ===== ./components/ErrorBoundary.tsx =====
-import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { Component, ErrorInfo, ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
@@ -1450,10 +1440,25 @@ export const LoadingSpinner: React.FC<{ message?: string }> = ({ message }) => (
   </div>
 );
 
+===== ./vite-env.d.ts =====
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_API_BASE_URL?: string;
+  readonly MODE: 'development' | 'production' | 'test';
+  readonly DEV: boolean;
+  readonly PROD: boolean;
+  // add other env variables you need here
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+
 ===== ./hooks/useQuestionnaire.ts =====
 import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '../services/QuestionnaireApiClient';
-import { Question, QuestionResponse, ResponseSubmissionResult } from '../types/questionnaire';
+import { Question, ResponseSubmissionResult } from '../types/questionnaire';
 
 interface QuestionnaireState {
   sessionId: string | null;
@@ -1530,9 +1535,7 @@ export const useQuestionnaire = () => {
           loading: false,
           lastTranscript: result.transcript,
           retriesRemaining: result.retriesRemaining,
-          currentQuestionNumber: result.nextQuestion
-            ? prev.currentQuestionNumber + 1
-            : prev.currentQuestionNumber,
+          currentQuestionNumber: result.nextQuestion ? result.nextQuestion.id : prev.currentQuestionNumber,
         }));
 
         return result;

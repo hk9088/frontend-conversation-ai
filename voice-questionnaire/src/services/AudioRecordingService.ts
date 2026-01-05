@@ -10,9 +10,9 @@ class AudioRecordingService {
   private microphone: MediaStreamAudioSourceNode | null = null;
 
   // Simpler thresholds
-  private readonly SILENCE_THRESHOLD = 100; // Energy threshold (0-255 scale)
+  private readonly SILENCE_THRESHOLD = 70; // Energy threshold (0-255 scale)
   private readonly CONSECUTIVE_SILENCE_CHECKS = 10; // 20 checks * 100ms = 2 seconds
-  private readonly MIN_RECORDING_CHECKS = 10; // 10 checks * 100ms = 1 second minimum
+  private readonly MIN_RECORDING_CHECKS = 20; // 20 checks * 100ms = 2 second minimum
   private readonly CHECK_INTERVAL = 100; // Check every 100ms
   
   private recordingChecks: number = 0;

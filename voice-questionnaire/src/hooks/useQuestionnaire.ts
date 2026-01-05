@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '../services/QuestionnaireApiClient';
-import { Question, QuestionResponse, ResponseSubmissionResult } from '../types/questionnaire';
+import { Question, ResponseSubmissionResult } from '../types/questionnaire';
 
 interface QuestionnaireState {
   sessionId: string | null;
@@ -77,9 +77,7 @@ export const useQuestionnaire = () => {
           loading: false,
           lastTranscript: result.transcript,
           retriesRemaining: result.retriesRemaining,
-          currentQuestionNumber: result.nextQuestion
-            ? prev.currentQuestionNumber + 1
-            : prev.currentQuestionNumber,
+          currentQuestionNumber: result.nextQuestion ? result.nextQuestion.id : prev.currentQuestionNumber,
         }));
 
         return result;
