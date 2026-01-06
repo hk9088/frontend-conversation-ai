@@ -26,6 +26,8 @@ export interface ResponseSubmissionResult {
   completed: boolean;
   retriesRemaining: number;
   confidence: number;
+  retryMessage: string | null;
+  isSuccessful: boolean;
 }
 
 export interface ErrorResponse {

@@ -50,6 +50,14 @@ class QuestionnaireApiClient {
     return response.data;
   }
 
+  async getRetryAudio(sessionId: string, message: string): Promise<Blob> {
+    const response = await this.client.get(`/retry/${sessionId}/audio`, {
+      params: { message },
+      responseType: 'blob',
+    });
+    return response.data;
+  }
+
   async submitVoiceResponse(
     sessionId: string,
     audioBlob: Blob

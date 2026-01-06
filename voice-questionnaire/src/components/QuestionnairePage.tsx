@@ -1,12 +1,15 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuestionnaire } from '../hooks/useQuestionnaire';
 import { QuestionDisplay } from './QuestionDisplay';
 import { AudioPlayer } from './AudioPlayer';
 import { VoiceRecorder } from './VoiceRecorder';
 import { LoadingSpinner } from './LoadingSpinner';
 import { ResponseSubmissionResult } from '../types/questionnaire';
+import { apiClient } from '../services/QuestionnaireApiClient';
 
 export const QuestionnairePage: React.FC = () => {
+  const navigate = useNavigate();
   const {
     sessionId,
     question,
@@ -27,12 +30,34 @@ export const QuestionnairePage: React.FC = () => {
   const [audioEnded, setAudioEnded] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingKey, setRecordingKey] = useState(0);
+  const [retryAudioUrl, setRetryAudioUrl] = useState<string | null>(null);
+  const [playingRetry, setPlayingRetry] = useState(false);
+
+  // Handle redirect on completion
+  useEffect(() => {
+    if (completed && lastResult && sessionId) {
+      const redirectTimer = setTimeout(() => {
+        if (lastResult.isSuccessful) {
+          navigate(`/success?sessionId=${sessionId}`);
+        } else {
+          navigate(`/failed?sessionId=${sessionId}`);
+        }
+      }, 2000); // 2 second delay to show completion message
+
+      return () => clearTimeout(redirectTimer);
+    }
+  }, [completed, lastResult, sessionId, navigate]);
 
   const handleStart = () => {
     setHasStarted(true);
   };
 
   const handleAudioEnded = useCallback(() => {
+    setAudioEnded(true);
+  }, []);
+
+  const handleRetryAudioEnded = useCallback(() => {
+    setPlayingRetry(false);
     setAudioEnded(true);
   }, []);
 
@@ -47,13 +72,24 @@ export const QuestionnairePage: React.FC = () => {
     setProcessingResponse(true);
     setLastResult(null);
     setAudioEnded(false);
+    setRetryAudioUrl(null);
 
     try {
       const result = await submitResponse(audioBlob);
       console.log('Submit response result:', result);
       setLastResult(result);
       
-      if (result.status === 'RETRY') {
+      if (result.status === 'RETRY' && result.retryMessage && sessionId) {
+        // Load retry audio
+        try {
+          const retryBlob = await apiClient.getRetryAudio(sessionId, result.retryMessage);
+          const url = URL.createObjectURL(retryBlob);
+          setRetryAudioUrl(url);
+          setPlayingRetry(true);
+        } catch (err) {
+          console.error('Failed to load retry audio:', err);
+          setAudioEnded(true); // Fallback to text only
+        }
         setRecordingKey(prev => prev + 1);
       }
     } catch (err) {
@@ -66,6 +102,15 @@ export const QuestionnairePage: React.FC = () => {
   const handleRecordingStateChange = useCallback((recording: boolean) => {
     setIsRecording(recording);
   }, []);
+
+  // Cleanup retry audio URL
+  useEffect(() => {
+    return () => {
+      if (retryAudioUrl) {
+        URL.revokeObjectURL(retryAudioUrl);
+      }
+    };
+  }, [retryAudioUrl]);
 
   if (loading && !sessionId) {
     return (
@@ -117,17 +162,32 @@ export const QuestionnairePage: React.FC = () => {
       }}>
         <div style={{
           padding: '3rem 2rem',
-          backgroundColor: '#d4edda',
-          border: '2px solid #28a745',
+          backgroundColor: lastResult?.isSuccessful ? '#d4edda' : '#fff3cd',
+          border: `2px solid ${lastResult?.isSuccessful ? '#28a745' : '#ffc107'}`,
           borderRadius: '8px'
         }}>
-          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>✅</div>
-          <h2 style={{ color: '#28a745', marginBottom: '1rem' }}>
-            Questionnaire Completed
+          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>
+            {lastResult?.isSuccessful ? '✅' : '⚠️'}
+          </div>
+          <h2 style={{ 
+            color: lastResult?.isSuccessful ? '#28a745' : '#856404', 
+            marginBottom: '1rem' 
+          }}>
+            {lastResult?.isSuccessful 
+              ? 'Questionnaire Completed Successfully' 
+              : 'Questionnaire Incomplete'}
           </h2>
-          <p style={{ fontSize: '1.1rem', color: '#155724' }}>
-            Thank you for completing the health questionnaire. Your responses have been recorded successfully.
+          <p style={{ 
+            fontSize: '1.1rem', 
+            color: lastResult?.isSuccessful ? '#155724' : '#856404' 
+          }}>
+            {lastResult?.isSuccessful 
+              ? 'Thank you for completing the health questionnaire. Your responses have been recorded successfully.'
+              : 'Some questions could not be completed. Redirecting...'}
           </p>
+          <div style={{ marginTop: '1rem' }}>
+            <LoadingSpinner message="Redirecting to results..." />
+          </div>
         </div>
       </div>
     );
@@ -180,7 +240,7 @@ export const QuestionnairePage: React.FC = () => {
               color: '#555'
             }}>
               <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🔊</span>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>📊</span>
                 Each question will be read aloud automatically
               </li>
               <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
@@ -261,13 +321,30 @@ export const QuestionnairePage: React.FC = () => {
         borderRadius: '8px',
         marginBottom: '1.5rem'
       }}>
-        <AudioPlayer 
-          key={`${question.id}-${recordingKey}`}
-          sessionId={sessionId} 
-          questionId={question.id}
-          onAudioEnded={handleAudioEnded}
-          autoPlay={true}
-        />
+        {!playingRetry ? (
+          <AudioPlayer 
+            key={`${question.id}-${recordingKey}`}
+            sessionId={sessionId} 
+            questionId={question.id}
+            onAudioEnded={handleAudioEnded}
+            autoPlay={true}
+          />
+        ) : (
+          retryAudioUrl && (
+            <div style={{ marginBottom: '1rem' }}>
+              <audio
+                src={retryAudioUrl}
+                controls
+                autoPlay
+                onEnded={handleRetryAudioEnded}
+                style={{ width: '100%' }}
+              />
+              <p style={{ color: '#856404', fontSize: '0.9rem', marginTop: '0.5rem' }}>
+                🔊 Playing retry message...
+              </p>
+            </div>
+          )
+        )}
 
         {audioEnded && !processingResponse && (
           <VoiceRecorder
@@ -288,7 +365,7 @@ export const QuestionnairePage: React.FC = () => {
             textAlign: 'center'
           }}>
             <p style={{ color: '#004085', margin: 0 }}>
-              🔊 Please listen to the question...
+              📊 Please listen to the question...
             </p>
           </div>
         )}
@@ -322,7 +399,7 @@ export const QuestionnairePage: React.FC = () => {
             marginBottom: '0.75rem',
             fontSize: '1.05rem'
           }}>
-            ⚠️ {lastResult.message}
+            ⚠️ {lastResult.retryMessage || lastResult.message}
           </p>
           {lastResult.transcript && (
             <p style={{ 

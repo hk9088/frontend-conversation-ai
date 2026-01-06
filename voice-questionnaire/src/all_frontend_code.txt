@@ -35,6 +35,8 @@ export interface ResponseSubmissionResult {
   completed: boolean;
   retriesRemaining: number;
   confidence: number;
+  retryMessage: string | null;
+  isSuccessful: boolean;
 }
 
 export interface ErrorResponse {
@@ -124,17 +126,26 @@ button:focus-visible {
 }
 
 ===== ./App.tsx =====
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { QuestionnairePage } from './components/QuestionnairePage';
+import { SuccessPage } from './components/SuccessPage';
+import { FailedPage } from './components/FailedPage';
 import './App.css';
 
 function App() {
   return (
-    <ErrorBoundary>
-      <div className="App">
-        <QuestionnairePage />
-      </div>
-    </ErrorBoundary>
+    <BrowserRouter>
+      <ErrorBoundary>
+        <div className="App">
+          <Routes>
+            <Route path="/" element={<QuestionnairePage />} />
+            <Route path="/success" element={<SuccessPage />} />
+            <Route path="/failed" element={<FailedPage />} />
+          </Routes>
+        </div>
+      </ErrorBoundary>
+    </BrowserRouter>
   );
 }
 
@@ -305,6 +316,14 @@ class QuestionnaireApiClient {
 
   async getQuestionAudio(sessionId: string): Promise<Blob> {
     const response = await this.client.get(`/question/${sessionId}/audio`, {
+      responseType: 'blob',
+    });
+    return response.data;
+  }
+
+  async getRetryAudio(sessionId: string, message: string): Promise<Blob> {
+    const response = await this.client.get(`/retry/${sessionId}/audio`, {
+      params: { message },
       responseType: 'blob',
     });
     return response.data;
@@ -829,15 +848,18 @@ export const QuestionDisplay: React.FC<QuestionDisplayProps> = ({
   </div>
 );
 ===== ./components/QuestionnairePage.tsx =====
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuestionnaire } from '../hooks/useQuestionnaire';
 import { QuestionDisplay } from './QuestionDisplay';
 import { AudioPlayer } from './AudioPlayer';
 import { VoiceRecorder } from './VoiceRecorder';
 import { LoadingSpinner } from './LoadingSpinner';
 import { ResponseSubmissionResult } from '../types/questionnaire';
+import { apiClient } from '../services/QuestionnaireApiClient';
 
 export const QuestionnairePage: React.FC = () => {
+  const navigate = useNavigate();
   const {
     sessionId,
     question,
@@ -858,12 +880,34 @@ export const QuestionnairePage: React.FC = () => {
   const [audioEnded, setAudioEnded] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingKey, setRecordingKey] = useState(0);
+  const [retryAudioUrl, setRetryAudioUrl] = useState<string | null>(null);
+  const [playingRetry, setPlayingRetry] = useState(false);
+
+  // Handle redirect on completion
+  useEffect(() => {
+    if (completed && lastResult && sessionId) {
+      const redirectTimer = setTimeout(() => {
+        if (lastResult.isSuccessful) {
+          navigate(`/success?sessionId=${sessionId}`);
+        } else {
+          navigate(`/failed?sessionId=${sessionId}`);
+        }
+      }, 2000); // 2 second delay to show completion message
+
+      return () => clearTimeout(redirectTimer);
+    }
+  }, [completed, lastResult, sessionId, navigate]);
 
   const handleStart = () => {
     setHasStarted(true);
   };
 
   const handleAudioEnded = useCallback(() => {
+    setAudioEnded(true);
+  }, []);
+
+  const handleRetryAudioEnded = useCallback(() => {
+    setPlayingRetry(false);
     setAudioEnded(true);
   }, []);
 
@@ -878,13 +922,24 @@ export const QuestionnairePage: React.FC = () => {
     setProcessingResponse(true);
     setLastResult(null);
     setAudioEnded(false);
+    setRetryAudioUrl(null);
 
     try {
       const result = await submitResponse(audioBlob);
       console.log('Submit response result:', result);
       setLastResult(result);
       
-      if (result.status === 'RETRY') {
+      if (result.status === 'RETRY' && result.retryMessage && sessionId) {
+        // Load retry audio
+        try {
+          const retryBlob = await apiClient.getRetryAudio(sessionId, result.retryMessage);
+          const url = URL.createObjectURL(retryBlob);
+          setRetryAudioUrl(url);
+          setPlayingRetry(true);
+        } catch (err) {
+          console.error('Failed to load retry audio:', err);
+          setAudioEnded(true); // Fallback to text only
+        }
         setRecordingKey(prev => prev + 1);
       }
     } catch (err) {
@@ -897,6 +952,15 @@ export const QuestionnairePage: React.FC = () => {
   const handleRecordingStateChange = useCallback((recording: boolean) => {
     setIsRecording(recording);
   }, []);
+
+  // Cleanup retry audio URL
+  useEffect(() => {
+    return () => {
+      if (retryAudioUrl) {
+        URL.revokeObjectURL(retryAudioUrl);
+      }
+    };
+  }, [retryAudioUrl]);
 
   if (loading && !sessionId) {
     return (
@@ -948,17 +1012,32 @@ export const QuestionnairePage: React.FC = () => {
       }}>
         <div style={{
           padding: '3rem 2rem',
-          backgroundColor: '#d4edda',
-          border: '2px solid #28a745',
+          backgroundColor: lastResult?.isSuccessful ? '#d4edda' : '#fff3cd',
+          border: `2px solid ${lastResult?.isSuccessful ? '#28a745' : '#ffc107'}`,
           borderRadius: '8px'
         }}>
-          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>✅</div>
-          <h2 style={{ color: '#28a745', marginBottom: '1rem' }}>
-            Questionnaire Completed
+          <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>
+            {lastResult?.isSuccessful ? '✅' : '⚠️'}
+          </div>
+          <h2 style={{ 
+            color: lastResult?.isSuccessful ? '#28a745' : '#856404', 
+            marginBottom: '1rem' 
+          }}>
+            {lastResult?.isSuccessful 
+              ? 'Questionnaire Completed Successfully' 
+              : 'Questionnaire Incomplete'}
           </h2>
-          <p style={{ fontSize: '1.1rem', color: '#155724' }}>
-            Thank you for completing the health questionnaire. Your responses have been recorded successfully.
+          <p style={{ 
+            fontSize: '1.1rem', 
+            color: lastResult?.isSuccessful ? '#155724' : '#856404' 
+          }}>
+            {lastResult?.isSuccessful 
+              ? 'Thank you for completing the health questionnaire. Your responses have been recorded successfully.'
+              : 'Some questions could not be completed. Redirecting...'}
           </p>
+          <div style={{ marginTop: '1rem' }}>
+            <LoadingSpinner message="Redirecting to results..." />
+          </div>
         </div>
       </div>
     );
@@ -1011,7 +1090,7 @@ export const QuestionnairePage: React.FC = () => {
               color: '#555'
             }}>
               <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🔊</span>
+                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>📊</span>
                 Each question will be read aloud automatically
               </li>
               <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
@@ -1092,13 +1171,30 @@ export const QuestionnairePage: React.FC = () => {
         borderRadius: '8px',
         marginBottom: '1.5rem'
       }}>
-        <AudioPlayer 
-          key={`${question.id}-${recordingKey}`}
-          sessionId={sessionId} 
-          questionId={question.id}
-          onAudioEnded={handleAudioEnded}
-          autoPlay={true}
-        />
+        {!playingRetry ? (
+          <AudioPlayer 
+            key={`${question.id}-${recordingKey}`}
+            sessionId={sessionId} 
+            questionId={question.id}
+            onAudioEnded={handleAudioEnded}
+            autoPlay={true}
+          />
+        ) : (
+          retryAudioUrl && (
+            <div style={{ marginBottom: '1rem' }}>
+              <audio
+                src={retryAudioUrl}
+                controls
+                autoPlay
+                onEnded={handleRetryAudioEnded}
+                style={{ width: '100%' }}
+              />
+              <p style={{ color: '#856404', fontSize: '0.9rem', marginTop: '0.5rem' }}>
+                🔊 Playing retry message...
+              </p>
+            </div>
+          )
+        )}
 
         {audioEnded && !processingResponse && (
           <VoiceRecorder
@@ -1119,7 +1215,7 @@ export const QuestionnairePage: React.FC = () => {
             textAlign: 'center'
           }}>
             <p style={{ color: '#004085', margin: 0 }}>
-              🔊 Please listen to the question...
+              📊 Please listen to the question...
             </p>
           </div>
         )}
@@ -1153,7 +1249,7 @@ export const QuestionnairePage: React.FC = () => {
             marginBottom: '0.75rem',
             fontSize: '1.05rem'
           }}>
-            ⚠️ {lastResult.message}
+            ⚠️ {lastResult.retryMessage || lastResult.message}
           </p>
           {lastResult.transcript && (
             <p style={{ 
@@ -1440,6 +1536,261 @@ export const LoadingSpinner: React.FC<{ message?: string }> = ({ message }) => (
   </div>
 );
 
+===== ./components/SuccessPage.tsx =====
+import React, { useEffect, useState } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { apiClient } from '../services/QuestionnaireApiClient';
+
+export const SuccessPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const sessionId = searchParams.get('sessionId');
+  const [responses, setResponses] = useState<Record<number, string>>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!sessionId) {
+      navigate('/');
+      return;
+    }
+
+    const loadResponses = async () => {
+    try {
+        const data = await apiClient.getSessionResponses(sessionId);
+        setResponses(data);
+    } catch (error) {
+        console.error('Failed to load responses:', error);
+    } finally {
+        setLoading(false);
+    }
+    };
+
+    loadResponses();
+}, [sessionId, navigate]);
+    if (loading) {
+    return (
+    <div style={{
+    maxWidth: '800px',
+    margin: '0 auto',
+    padding: '2rem',
+    textAlign: 'center'
+    }}>
+    <p>Loading your results...</p>
+    </div>
+    );
+    }
+    return (
+    <div style={{
+    maxWidth: '800px',
+    margin: '0 auto',
+    padding: '2rem',
+    textAlign: 'center'
+    }}>
+    <div style={{
+    padding: '3rem 2rem',
+    backgroundColor: '#d4edda',
+    border: '2px solid #28a745',
+    borderRadius: '12px',
+    boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+    }}>
+    <div style={{ fontSize: '5rem', marginBottom: '1rem' }}>✅</div>
+    <h1 style={{ color: '#28a745', marginBottom: '1rem' }}>
+    Success!
+    </h1>
+    <p style={{ fontSize: '1.2rem', color: '#155724', marginBottom: '2rem' }}>
+    Thank you for completing the health questionnaire.
+    </p>
+        <div style={{
+        backgroundColor: '#ffffff',
+        padding: '2rem',
+        borderRadius: '8px',
+        marginBottom: '2rem',
+        textAlign: 'left'
+        }}>
+        <h2 style={{ marginBottom: '1.5rem', color: '#333' }}>Your Responses</h2>
+        {Object.entries(responses).length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {Object.entries(responses).map(([questionId, answer]) => (
+                <div 
+                key={questionId}
+                style={{
+                    padding: '1rem',
+                    backgroundColor: '#f8f9fa',
+                    borderRadius: '6px',
+                    borderLeft: '4px solid #28a745'
+                }}
+                >
+                <strong style={{ color: '#333' }}>Question {questionId}:</strong>
+                <span style={{ marginLeft: '0.5rem', color: '#666' }}>{answer}</span>
+                </div>
+            ))}
+            </div>
+        ) : (
+            <p style={{ color: '#666' }}>No responses recorded.</p>
+        )}
+        </div>
+
+        <button
+        onClick={() => navigate('/')}
+        style={{
+            padding: '1rem 2rem',
+            fontSize: '1.1rem',
+            fontWeight: '600',
+            backgroundColor: '#28a745',
+            color: 'white',
+            border: 'none',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            transition: 'all 0.3s ease'
+        }}
+        >
+        Start New Questionnaire
+        </button>
+
+        <p style={{ 
+        marginTop: '1.5rem', 
+        fontSize: '0.9rem', 
+        color: '#666' 
+        }}>
+        Session ID: {sessionId}
+        </p>
+    </div>
+    </div>
+    );
+};
+
+===== ./components/FailedPage.tsx =====
+import React, { useEffect, useState } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { apiClient } from '../services/QuestionnaireApiClient';
+
+export const FailedPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const sessionId = searchParams.get('sessionId');
+  const [responses, setResponses] = useState<Record<number, string>>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!sessionId) {
+      navigate('/');
+      return;
+    }
+
+    const loadResponses = async () => {
+      try {
+        const data = await apiClient.getSessionResponses(sessionId);
+        setResponses(data);
+      } catch (error) {
+        console.error('Failed to load responses:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadResponses();
+  }, [sessionId, navigate]);
+
+  if (loading) {
+    return (
+      <div style={{ 
+        maxWidth: '800px', 
+        margin: '0 auto', 
+        padding: '2rem',
+        textAlign: 'center'
+      }}>
+        <p>Loading your results...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ 
+      maxWidth: '800px', 
+      margin: '0 auto', 
+      padding: '2rem',
+      textAlign: 'center'
+    }}>
+      <div style={{
+        padding: '3rem 2rem',
+        backgroundColor: '#fff3cd',
+        border: '2px solid #ffc107',
+        borderRadius: '12px',
+        boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+      }}>
+        <div style={{ fontSize: '5rem', marginBottom: '1rem' }}>⚠️</div>
+        <h1 style={{ color: '#856404', marginBottom: '1rem' }}>
+          Questionnaire Incomplete
+        </h1>
+        <p style={{ fontSize: '1.2rem', color: '#856404', marginBottom: '2rem' }}>
+          We weren't able to complete all questions. Some questions exceeded the maximum retry attempts.
+        </p>
+        
+        {Object.entries(responses).length > 0 && (
+          <div style={{
+            backgroundColor: '#ffffff',
+            padding: '2rem',
+            borderRadius: '8px',
+            marginBottom: '2rem',
+            textAlign: 'left'
+          }}>
+            <h2 style={{ marginBottom: '1.5rem', color: '#333' }}>
+              Completed Responses ({Object.entries(responses).length})
+            </h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {Object.entries(responses).map(([questionId, answer]) => (
+                <div 
+                  key={questionId}
+                  style={{
+                    padding: '1rem',
+                    backgroundColor: '#f8f9fa',
+                    borderRadius: '6px',
+                    borderLeft: '4px solid #ffc107'
+                  }}
+                >
+                  <strong style={{ color: '#333' }}>Question {questionId}:</strong>
+                  <span style={{ marginLeft: '0.5rem', color: '#666' }}>{answer}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{ 
+          display: 'flex', 
+          gap: '1rem', 
+          justifyContent: 'center',
+          flexWrap: 'wrap'
+        }}>
+          <button
+            onClick={() => navigate('/')}
+            style={{
+              padding: '1rem 2rem',
+              fontSize: '1.1rem',
+              fontWeight: '600',
+              backgroundColor: '#007bff',
+              color: 'white',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              transition: 'all 0.3s ease'
+            }}
+          >
+            Try Again
+          </button>
+        </div>
+
+        <p style={{ 
+          marginTop: '1.5rem', 
+          fontSize: '0.9rem', 
+          color: '#666' 
+        }}>
+          Session ID: {sessionId}
+        </p>
+      </div>
+    </div>
+  );
+};
 ===== ./vite-env.d.ts =====
 /// <reference types="vite/client" />
 
