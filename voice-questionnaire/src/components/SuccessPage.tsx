@@ -91,7 +91,7 @@ export const SuccessPage: React.FC = () => {
         )}
         </div>
 
-        <button
+        {/* <button
         onClick={() => navigate('/')}
         style={{
             padding: '1rem 2rem',
@@ -106,7 +106,7 @@ export const SuccessPage: React.FC = () => {
         }}
         >
         Start New Questionnaire
-        </button>
+        </button> */}
 
         <p style={{ 
         marginTop: '1.5rem', 

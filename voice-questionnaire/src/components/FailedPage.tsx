@@ -108,7 +108,7 @@ export const FailedPage: React.FC = () => {
       justifyContent: 'center',
       flexWrap: 'wrap'
     }}>
-      <button
+      {/* <button
         onClick={() => navigate('/')}
         style={{
           padding: '1rem 2rem',
@@ -123,7 +123,7 @@ export const FailedPage: React.FC = () => {
         }}
       >
         Start New Questionnaire
-      </button>
+      </button> */}
     </div>
 
     <p style={{ 

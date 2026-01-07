@@ -185,12 +185,29 @@ export const QuestionnairePage: React.FC = () => {
             marginBottom: '2rem',
             textAlign: 'left'
           }}>
-            <h3 style={{ marginBottom: '1rem' }}>Instructions:</h3>
-            <ul style={{ lineHeight: '2', paddingLeft: '1.5rem' }}>
-              <li>Each question will be read aloud to you</li>
-              <li>Speak your answer clearly after hearing the question</li>
-              <li>The recording will stop automatically after you finish speaking</li>
-              <li>You can cancel the questionnaire at any time</li>
+            <h3 style={{ marginBottom: '1rem', color: '#333' }}>How it works:</h3>
+           <ul style={{ 
+             listStyle: 'none', 
+             padding: 0,
+             fontSize: '1rem',
+             color: '#555'
+           }}>
+             <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+               <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>📊</span>
+               Each question will be read aloud automatically
+             </li>
+             <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+               <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🎙️</span>
+               Recording will start automatically after the question
+             </li>
+             <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
+               <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>⏹️</span>
+               Recording stops automatically when you finish speaking
+             </li>
+             <li style={{ display: 'flex', alignItems: 'center' }}>
+               <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>✅</span>
+               Your answer is submitted automatically
+             </li>
             </ul>
           </div>
           <button onClick={handleStart} style={{
@@ -257,7 +274,7 @@ export const QuestionnairePage: React.FC = () => {
           </div>
         )}
 
-        {/* Question audio - play when shouldPlayQuestion is true and no retry audio */}
+        {/* Question audio play when shouldPlayQuestion is true and no retry audio */}
         {shouldPlayQuestion && !retryAudioUrl && (
           <AudioPlayer
             key={`${question.id}-${recordingKey}`}
