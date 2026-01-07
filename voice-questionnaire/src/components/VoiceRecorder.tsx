@@ -185,33 +185,6 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             </div>
 
             <div style={{
-              backgroundColor: '#e7f3ff',
-              padding: '1rem',
-              borderRadius: '6px',
-              border: '1px solid #b3d9ff',
-              marginBottom: '1rem'
-            }}>
-              <p style={{ 
-                color: '#004085', 
-                margin: '0 0 0.5rem 0',
-                fontSize: '0.9rem',
-                fontWeight: '600'
-              }}>
-                📊 Check browser console (F12) for debug info:
-              </p>
-              <ul style={{
-                margin: 0,
-                paddingLeft: '1.5rem',
-                color: '#004085',
-                fontSize: '0.85rem'
-              }}>
-                <li>Energy levels (should be {'>'} 5 when speaking)</li>
-                <li>Silence detection status</li>
-                <li>Recording duration</li>
-              </ul>
-            </div>
-
-            <div style={{
               backgroundColor: '#fff3cd',
               padding: '0.75rem',
               borderRadius: '6px',
