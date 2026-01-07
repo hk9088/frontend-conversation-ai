@@ -30,10 +30,20 @@ export const QuestionnairePage: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingKey, setRecordingKey] = useState(0);
   const [retryAudioUrl, setRetryAudioUrl] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
-  // NEW: separate phase tracking to prevent feedback loop
-  const [audioPhase, setAudioPhase] = useState<'question' | 'retry'>('question');
+  // Track if we should play the question audio
+  const [shouldPlayQuestion, setShouldPlayQuestion] = useState(true);
 
+  // Reset shouldPlayQuestion when question changes (moving to next question)
+  useEffect(() => {
+    if (question) {
+      setShouldPlayQuestion(true);
+      setAudioEnded(false);
+    }
+  }, [question?.id]);
+
+  // Navigate to success page when completed
   useEffect(() => {
     if (completed && sessionId) {
       const timer = setTimeout(() => {
@@ -41,20 +51,37 @@ export const QuestionnairePage: React.FC = () => {
       }, 2000);
       return () => clearTimeout(timer);
     }
-  }, [completed, lastResult, sessionId, navigate]);
+  }, [completed, sessionId, navigate]);
 
   const handleStart = () => setHasStarted(true);
 
-  const handleQuestionAudioEnded = useCallback(() => {
-    if (audioPhase === 'question') {
-      setAudioEnded(true);
+  const handleCancel = async () => {
+    if (!sessionId || isCancelling) return;
+    
+    if (!window.confirm('Are you sure you want to cancel the questionnaire?')) {
+      return;
     }
-  }, [audioPhase]);
+
+    setIsCancelling(true);
+    try {
+      await apiClient.cancelSession(sessionId);
+      navigate(`/failed?sessionId=${sessionId}`);
+    } catch (err) {
+      console.error('Failed to cancel session:', err);
+      setIsCancelling(false);
+    }
+  };
+
+  const handleQuestionAudioEnded = useCallback(() => {
+    setAudioEnded(true);
+  }, []);
 
   const handleRetryAudioEnded = useCallback(() => {
+    // After retry message, go directly to recording (don't replay question)
     setRetryAudioUrl(null);
-    setAudioPhase('question');
-    setAudioEnded(false); // will be set true when question finishes
+    setShouldPlayQuestion(false); // Don't play question again
+    setAudioEnded(true); // Allow recording to start immediately
+    setRecordingKey((prev) => prev + 1);
   }, []);
 
   const handleRecorded = async (audioBlob: Blob) => {
@@ -70,13 +97,13 @@ export const QuestionnairePage: React.FC = () => {
       setLastResult(result);
 
       if (result.status === 'RETRY' && result.retryMessage && sessionId) {
+        // Play retry message then go to recording without replaying question
         const retryBlob = await apiClient.getRetryAudio(sessionId, result.retryMessage);
         const url = URL.createObjectURL(retryBlob);
         setRetryAudioUrl(url);
-        setAudioPhase('retry');
-        setRecordingKey((prev) => prev + 1);
       } else {
-        setAudioPhase('question');
+        // Success: move to next question (shouldPlayQuestion will reset via useEffect)
+        setRecordingKey((prev) => prev + 1);
       }
     } catch (err) {
       console.error('Submit failed:', err);
@@ -94,8 +121,6 @@ export const QuestionnairePage: React.FC = () => {
       if (retryAudioUrl) URL.revokeObjectURL(retryAudioUrl);
     };
   }, [retryAudioUrl]);
-
-  // ... (loading, error, completed, !question cases remain unchanged – same as original)
 
   if (loading && !sessionId) {
     return (
@@ -119,24 +144,17 @@ export const QuestionnairePage: React.FC = () => {
   }
 
   if (completed) {
-    // same as original completed UI
     return (
       <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem', textAlign: 'center' }}>
         <div style={{
           padding: '3rem 2rem',
-          backgroundColor: lastResult?.isSuccessful ? '#d4edda' : '#fff3cd',
-          border: `2px solid ${lastResult?.isSuccessful ? '#28a745' : '#ffc107'}`,
+          backgroundColor: '#d4edda',
+          border: '2px solid #28a745',
           borderRadius: '8px',
         }}>
-          <div style={{ fontSize: '4rem' }}>{lastResult?.isSuccessful ? '✅' : '⚠️'}</div>
-          <h2 style={{ color: lastResult?.isSuccessful ? '#28a745' : '#856404' }}>
-            {lastResult?.isSuccessful ? 'Questionnaire Completed Successfully' : 'Questionnaire Incomplete'}
-          </h2>
-          <p style={{ color: lastResult?.isSuccessful ? '#155724' : '#856404' }}>
-            {lastResult?.isSuccessful
-              ? 'Thank you for completing the health questionnaire.'
-              : 'Some questions could not be completed. Redirecting...'}
-          </p>
+          <div style={{ fontSize: '4rem' }}>✅</div>
+          <h2 style={{ color: '#28a745' }}>Questionnaire Completed Successfully</h2>
+          <p style={{ color: '#155724' }}>Thank you for completing the health questionnaire.</p>
           <LoadingSpinner message="Redirecting to results..." />
         </div>
       </div>
@@ -146,7 +164,6 @@ export const QuestionnairePage: React.FC = () => {
   if (!question || !sessionId) return <LoadingSpinner />;
 
   if (!hasStarted) {
-    // same as original start screen
     return (
       <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem', textAlign: 'center' }}>
         <div style={{
@@ -154,18 +171,11 @@ export const QuestionnairePage: React.FC = () => {
           backgroundColor: '#ffffff',
           border: '2px solid #007bff',
           borderRadius: '12px',
-          boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+          boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
         }}>
           <div style={{ fontSize: '3.5rem', marginBottom: '1.5rem' }}>🎤</div>
-          <h1 style={{ marginBottom: '1rem', color: '#007bff' }}>
-            Health Questionnaire
-          </h1>
-          <p style={{ 
-            fontSize: '1.1rem', 
-            color: '#666', 
-            marginBottom: '1.5rem',
-            lineHeight: '1.8'
-          }}>
+          <h1 style={{ color: '#007bff' }}>Health Questionnaire</h1>
+          <p style={{ fontSize: '1.1rem', color: '#666', lineHeight: '1.8', marginBottom: '2rem' }}>
             This questionnaire will ask you {totalQuestions} questions about your health.
           </p>
           <div style={{
@@ -175,63 +185,27 @@ export const QuestionnairePage: React.FC = () => {
             marginBottom: '2rem',
             textAlign: 'left'
           }}>
-            <h3 style={{ marginBottom: '1rem', color: '#333' }}>How it works:</h3>
-            <ul style={{ 
-              listStyle: 'none', 
-              padding: 0,
-              fontSize: '1rem',
-              color: '#555'
-            }}>
-              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>📊</span>
-                Each question will be read aloud automatically
-              </li>
-              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>🎙️</span>
-                Recording will start automatically after the question
-              </li>
-              <li style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>⏹️</span>
-                Recording stops automatically when you finish speaking
-              </li>
-              <li style={{ display: 'flex', alignItems: 'center' }}>
-                <span style={{ marginRight: '0.75rem', fontSize: '1.5rem' }}>✅</span>
-                Your answer is submitted automatically
-              </li>
+            <h3 style={{ marginBottom: '1rem' }}>Instructions:</h3>
+            <ul style={{ lineHeight: '2', paddingLeft: '1.5rem' }}>
+              <li>Each question will be read aloud to you</li>
+              <li>Speak your answer clearly after hearing the question</li>
+              <li>The recording will stop automatically after you finish speaking</li>
+              <li>You can cancel the questionnaire at any time</li>
             </ul>
           </div>
-          <button 
-            onClick={handleStart}
-            style={{
-              padding: '1rem 2.5rem',
-              fontSize: '1.2rem',
-              fontWeight: '600',
-              backgroundColor: '#007bff',
-              color: 'white',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              transition: 'all 0.3s ease',
-              boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.backgroundColor = '#0056b3';
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.3)';
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.backgroundColor = '#007bff';
-              e.currentTarget.style.transform = 'translateY(0)';
-              e.currentTarget.style.boxShadow = '0 2px 4px rgba(0,0,0,0.2)';
-            }}
-          >
+          <button onClick={handleStart} style={{
+            padding: '1rem 2.5rem',
+            fontSize: '1.2rem',
+            fontWeight: '600',
+            backgroundColor: '#007bff',
+            color: 'white',
+            border: 'none',
+            borderRadius: '8px',
+            cursor: 'pointer',
+          }}>
             Start Questionnaire
           </button>
-          <p style={{ 
-            marginTop: '1.5rem', 
-            fontSize: '0.9rem', 
-            color: '#999' 
-          }}>
+          <p style={{ marginTop: '1.5rem', fontSize: '0.9rem', color: '#999' }}>
             Please ensure your microphone is connected and working
           </p>
         </div>
@@ -242,29 +216,49 @@ export const QuestionnairePage: React.FC = () => {
   return (
     <div style={{ maxWidth: '800px', margin: '0 auto', padding: '2rem' }}>
       <div style={{ 
-        marginBottom: '2rem',
-        paddingBottom: '1rem',
-        borderBottom: '2px solid #e9ecef'
+        marginBottom: '2rem', 
+        paddingBottom: '1rem', 
+        borderBottom: '2px solid #e9ecef',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center'
       }}>
-        <h1 style={{ marginBottom: '0.5rem' }}>Health Questionnaire</h1>
-        <p style={{ color: '#666', fontSize: '0.95rem' }}>
-          Answer each question by speaking clearly after the question is read
-        </p>
+        <div>
+          <h1>Health Questionnaire</h1>
+          <p style={{ color: '#666', margin: 0 }}>Answer each question by speaking clearly after the question is read</p>
+        </div>
+        <button 
+          onClick={handleCancel}
+          disabled={isCancelling || processingResponse}
+          style={{
+            padding: '0.75rem 1.5rem',
+            fontSize: '1rem',
+            fontWeight: '600',
+            backgroundColor: '#dc3545',
+            color: 'white',
+            border: 'none',
+            borderRadius: '8px',
+            cursor: isCancelling || processingResponse ? 'not-allowed' : 'pointer',
+            opacity: isCancelling || processingResponse ? 0.6 : 1,
+          }}
+        >
+          {isCancelling ? 'Cancelling...' : 'Cancel Questionnaire'}
+        </button>
       </div>
 
       <QuestionDisplay question={question} questionNumber={currentQuestionNumber} totalQuestions={totalQuestions} />
 
       <div style={{ padding: '1.5rem', backgroundColor: '#f8f9fa', borderRadius: '8px', marginBottom: '1.5rem' }}>
-        {/* Retry audio first */}
-        {audioPhase === 'retry' && retryAudioUrl && (
+        {/* Retry audio plays first if present */}
+        {retryAudioUrl && (
           <div style={{ marginBottom: '1rem' }}>
             <audio src={retryAudioUrl} controls autoPlay onEnded={handleRetryAudioEnded} style={{ width: '100%' }} />
             <p style={{ color: '#856404', fontSize: '0.9rem', marginTop: '0.5rem' }}>🔊 Playing retry message...</p>
           </div>
         )}
 
-        {/* Question audio only in question phase */}
-        {audioPhase === 'question' && (
+        {/* Question audio - play when shouldPlayQuestion is true and no retry audio */}
+        {shouldPlayQuestion && !retryAudioUrl && (
           <AudioPlayer
             key={`${question.id}-${recordingKey}`}
             sessionId={sessionId}
@@ -274,8 +268,8 @@ export const QuestionnairePage: React.FC = () => {
           />
         )}
 
-        {/* Recording only after question finished */}
-        {audioEnded && audioPhase === 'question' && !processingResponse && (
+        {/* Recording starts after audio ends */}
+        {audioEnded && !processingResponse && !retryAudioUrl && (
           <VoiceRecorder
             key={recordingKey}
             onRecorded={handleRecorded}
@@ -286,17 +280,18 @@ export const QuestionnairePage: React.FC = () => {
         )}
 
         {/* Listening message */}
-        {!audioEnded && audioPhase === 'question' && !isRecording && (
+        {!audioEnded && !retryAudioUrl && !isRecording && (
           <div style={{ padding: '1rem', backgroundColor: '#e7f3ff', border: '1px solid #b3d9ff', borderRadius: '4px', textAlign: 'center' }}>
-            <p style={{ color: '#004085' }}>📊 Please listen to the question...</p>
+            <p style={{ color: '#004085' }}>🔊 Please listen to the question...</p>
           </div>
         )}
       </div>
 
-      {/* processing, retry feedback, success feedback – same as original */}
-      {processingResponse && <div style={{ padding: '1.5rem', backgroundColor: '#fff3cd', border: '1px solid #ffc107', borderRadius: '8px', textAlign: 'center' }}>
-        <LoadingSpinner message="Processing your answer..." />
-      </div>}
+      {processingResponse && (
+        <div style={{ padding: '1.5rem', backgroundColor: '#fff3cd', border: '1px solid #ffc107', borderRadius: '8px', textAlign: 'center' }}>
+          <LoadingSpinner message="Processing your answer..." />
+        </div>
+      )}
 
       {lastResult && lastResult.status === 'RETRY' && (
         <div style={{
@@ -319,7 +314,7 @@ export const QuestionnairePage: React.FC = () => {
         <div style={{
           marginTop: '1rem',
           padding: '1.5rem',
-          backgroundColor: '#d4edda',
+        backgroundColor: '#d4edda',
           border: '2px solid #28a745',
           borderRadius: '8px',
         }}>

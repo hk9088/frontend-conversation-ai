@@ -58,13 +58,13 @@ export const FailedPage: React.FC = () => {
       }}>
         <div style={{ fontSize: '5rem', marginBottom: '1rem' }}>⚠️</div>
         <h1 style={{ color: '#856404', marginBottom: '1rem' }}>
-          Questionnaire Incomplete
+          Questionnaire Cancelled
         </h1>
         <p style={{ fontSize: '1.2rem', color: '#856404', marginBottom: '2rem' }}>
-          We weren't able to complete all questions. Some questions exceeded the maximum retry attempts.
+          You cancelled the questionnaire. Here are the questions you answered before cancelling.
         </p>
         
-        {Object.entries(responses).length > 0 && (
+        {Object.entries(responses).length > 0 ? (
           <div style={{
             backgroundColor: '#ffffff',
             padding: '2rem',
@@ -73,7 +73,7 @@ export const FailedPage: React.FC = () => {
             textAlign: 'left'
           }}>
             <h2 style={{ marginBottom: '1.5rem', color: '#333' }}>
-              Completed Responses ({Object.entries(responses).length})
+              Answered Questions ({Object.entries(responses).length})
             </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {Object.entries(responses).map(([questionId, answer]) => (
@@ -92,40 +92,48 @@ export const FailedPage: React.FC = () => {
               ))}
             </div>
           </div>
-        )}
-
-        <div style={{ 
-          display: 'flex', 
-          gap: '1rem', 
-          justifyContent: 'center',
-          flexWrap: 'wrap'
-        }}>
-          <button
-            onClick={() => navigate('/')}
-            style={{
-              padding: '1rem 2rem',
-              fontSize: '1.1rem',
-              fontWeight: '600',
-              backgroundColor: '#007bff',
-              color: 'white',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              transition: 'all 0.3s ease'
-            }}
-          >
-            Try Again
-          </button>
-        </div>
-
-        <p style={{ 
-          marginTop: '1.5rem', 
-          fontSize: '0.9rem', 
-          color: '#666' 
-        }}>
-          Session ID: {sessionId}
-        </p>
-      </div>
+        ) : (
+          <div style={{
+            backgroundColor: '#ffffff',
+            padding: '2rem',
+            borderRadius: '8px',
+            marginBottom: '2rem'
+            }}>
+            <p style={{ color: '#666' }}>No questions were answered before cancellation.</p>
+            </div>
+            )}
+          <div style={{ 
+      display: 'flex', 
+      gap: '1rem', 
+      justifyContent: 'center',
+      flexWrap: 'wrap'
+    }}>
+      <button
+        onClick={() => navigate('/')}
+        style={{
+          padding: '1rem 2rem',
+          fontSize: '1.1rem',
+          fontWeight: '600',
+          backgroundColor: '#007bff',
+          color: 'white',
+          border: 'none',
+          borderRadius: '8px',
+          cursor: 'pointer',
+          transition: 'all 0.3s ease'
+        }}
+      >
+        Start New Questionnaire
+      </button>
     </div>
-  );
+
+    <p style={{ 
+      marginTop: '1.5rem', 
+      fontSize: '0.9rem', 
+      color: '#666' 
+    }}>
+      Session ID: {sessionId}
+    </p>
+  </div>
+</div>
+);
 };

@@ -77,6 +77,13 @@ class QuestionnaireApiClient {
     return response.data;
   }
 
+  async cancelSession(sessionId: string): Promise<Record<number, string>> {
+    const response = await this.client.post<{ responses: Record<number, string> }>(
+      `/cancel/${sessionId}`
+    );
+    return response.data.responses;
+  }
+
   async getSessionResponses(sessionId: string): Promise<Record<number, string>> {
     const response = await this.client.get<Record<number, string>>(
       `/responses/${sessionId}`
